@@ -313,8 +313,9 @@ def get_book_file(bkid: int, filename: str, optional: bool = False):
 
 
 def make_session_token() -> str:
-    msg = f"ok:{VIEWER_ACCESS_PASS}".encode("utf-8")
-    return hmac.new(VIEWER_ACCESS_PASS.encode("utf-8"), msg, hashlib.sha256).hexdigest()
+    pw = VIEWER_ACCESS_PASS.encode("utf-8")
+    msg = b"ok:" + pw
+    return hmac.new(pw, msg, hashlib.sha256).hexdigest()
 
 
 def is_authenticated(headers) -> bool:
@@ -331,7 +332,7 @@ def is_authenticated(headers) -> bool:
     m = c.get(SESSION_COOKIE_NAME)
     if not m:
         return False
-    return hmac.compare_digest(m.value, make_session_token())
+    return hmac.compare_digest(m.value.encode("utf-8"), make_session_token().encode("utf-8"))
 
 
 def get_translation_prompt(target_lang: str) -> str:
@@ -465,10 +466,37 @@ class handler(BaseHTTPRequestHandler):
         raw = self.rfile.read(length)
         return json.loads(raw.decode("utf-8"))
 
-    def do_GET(self):
+    def resolve_route(self):
         parsed = urllib.parse.urlparse(self.path)
-        path = parsed.path
         query = urllib.parse.parse_qs(parsed.query)
+        route_vals = query.pop("__route", None)
+        if route_vals and route_vals[0]:
+            route_parsed = urllib.parse.urlparse(route_vals[0])
+            path = route_parsed.path
+            extra_q = urllib.parse.parse_qs(route_parsed.query)
+            for k, v in extra_q.items():
+                if k not in query:
+                    query[k] = v
+        else:
+            hdr_path = (
+                self.headers.get("x-invoke-path")
+                or self.headers.get("x-vercel-original-url")
+                or self.headers.get("x-forwarded-uri")
+                or ""
+            )
+            if hdr_path and hdr_path.startswith("/api/") and hdr_path != "/api/index.py":
+                hp = urllib.parse.urlparse(hdr_path)
+                path = hp.path
+                extra_q = urllib.parse.parse_qs(hp.query)
+                for k, v in extra_q.items():
+                    if k not in query:
+                        query[k] = v
+            else:
+                path = parsed.path
+        return path, query
+
+    def do_GET(self):
+        path, query = self.resolve_route()
 
         # Public auth status endpoint
         if path == "/api/auth/status":
@@ -512,22 +540,25 @@ class handler(BaseHTTPRequestHandler):
             return self.send_json({"error": str(e)}, 500)
 
     def do_POST(self):
-        parsed = urllib.parse.urlparse(self.path)
-        path = parsed.path
+        path, query = self.resolve_route()
 
         if path == "/api/auth/login":
             if not VIEWER_ACCESS_PASS:
                 return self.send_json({"ok": True})
             payload = self.read_json_body()
-            pw = str(payload.get("password", ""))
-            if hmac.compare_digest(pw, VIEWER_ACCESS_PASS):
+            pw = str(payload.get("password", "")).strip()
+            if hmac.compare_digest(pw.encode("utf-8"), VIEWER_ACCESS_PASS.encode("utf-8")):
                 tok = make_session_token()
-                cookie = f"{SESSION_COOKIE_NAME}={tok}; Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000"
+                is_https = (self.headers.get("X-Forwarded-Proto", "").lower() == "https") or bool(os.environ.get("VERCEL"))
+                sec_flag = "; Secure" if is_https else ""
+                cookie = f"{SESSION_COOKIE_NAME}={tok}; Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000{sec_flag}"
                 return self.send_json({"ok": True}, extra_headers={"Set-Cookie": cookie})
             return self.send_json({"error": "Invalid password"}, 401)
 
         if path == "/api/auth/logout":
-            cookie = f"{SESSION_COOKIE_NAME}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0"
+            is_https = (self.headers.get("X-Forwarded-Proto", "").lower() == "https") or bool(os.environ.get("VERCEL"))
+            sec_flag = "; Secure" if is_https else ""
+            cookie = f"{SESSION_COOKIE_NAME}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0{sec_flag}"
             return self.send_json({"ok": True}, extra_headers={"Set-Cookie": cookie})
 
         if not is_authenticated(self.headers):

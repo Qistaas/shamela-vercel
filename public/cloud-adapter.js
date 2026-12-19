@@ -582,7 +582,7 @@
     ov.id = "cloud-login-overlay";
     ov.style.cssText = "position:fixed;inset:0;z-index:99999;background:rgba(15,23,42,0.92);display:flex;align-items:center;justify-content:center;padding:16px;font-family:system-ui,-apple-system,sans-serif;";
     ov.innerHTML = `
-      <div style="background:#fff;color:#111;border-radius:14px;padding:28px;max-width:380px;width:100%;box-shadow:0 20px 50px rgba(0,0,0,0.4);">
+      <div dir="ltr" style="background:#fff;color:#111;border-radius:14px;padding:28px;max-width:380px;width:100%;box-shadow:0 20px 50px rgba(0,0,0,0.4);text-align:left;">
         <h2 style="margin:0 0 8px;font-size:1.25rem;">Shamela Extended</h2>
         <p style="margin:0 0 16px;font-size:0.9rem;color:#475569;">Enter the access password to open the library.</p>
         <input id="cloud-pw-input" type="password" placeholder="Access password" style="width:100%;box-sizing:border-box;padding:10px 12px;border:1px solid #cbd5e1;border-radius:8px;font-size:0.95rem;margin-bottom:10px;">
@@ -605,7 +605,12 @@
         ov.remove();
         window.location.reload();
       } else {
-        errEl.textContent = "Wrong password.";
+        let msg = "Wrong password.";
+        try {
+          const d = await r.json();
+          if (d && d.error) msg = d.error;
+        } catch (_) {}
+        errEl.textContent = msg;
       }
     };
     btn.addEventListener("click", submit);
