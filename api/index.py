@@ -46,12 +46,44 @@ def _load_dotenv_if_present():
 
 _load_dotenv_if_present()
 
-HF_SOURCE_TYPE = os.environ.get("HF_SOURCE_TYPE", "bucket").strip().lower()  # "bucket" or "dataset"
-HF_BUCKET_ID = os.environ.get("HF_BUCKET_ID", "mirmohmmadluqman/Database-bucket").strip().strip("/")
-HF_DATASET_ID = os.environ.get("HF_DATASET_ID", "alsuhaibadulaziz/Database").strip().strip("/")
-HF_TOKEN = os.environ.get("HF_TOKEN", "").strip()
+def _clean_hf_id(raw: str, kind: str) -> str:
+    s = (raw or "").strip().strip('"').strip("'")
+    for prefix in (
+        f"https://huggingface.co/{kind}s/",
+        f"http://huggingface.co/{kind}s/",
+        f"huggingface.co/{kind}s/",
+    ):
+        if s.lower().startswith(prefix):
+            s = s[len(prefix):]
+    # Remove /tree/main or /resolve/main suffixes if pasted from browser
+    s = re.sub(r"/(tree|resolve)/.*$", "", s)
+    return s.strip("/")
+
+
+def _clean_hf_token(raw: str) -> str:
+    s = (raw or "").strip().strip('"').strip("'")
+    if s.lower().startswith("bearer "):
+        s = s[7:].strip()
+    return s
+
+
+HF_SOURCE_TYPE = os.environ.get("HF_SOURCE_TYPE", "bucket").strip().strip('"').strip("'").lower()  # "bucket" or "dataset"
+HF_BUCKET_ID = _clean_hf_id(os.environ.get("HF_BUCKET_ID", "mirmohmmadluqman/Database-bucket"), "bucket")
+HF_DATASET_ID = _clean_hf_id(os.environ.get("HF_DATASET_ID", "Qistaas/Database"), "dataset")
+HF_TOKEN = _clean_hf_token(os.environ.get("HF_TOKEN", ""))
 VIEWER_ACCESS_PASS = os.environ.get("VIEWER_ACCESS_PASS", "").strip()
 ALLOW_CAT43 = os.environ.get("ALLOW_CAT43", "1").strip() == "1"
+
+
+class _StripAuthRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        new_req = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if new_req is not None and "huggingface.co" not in newurl:
+            new_req.remove_header("Authorization")
+        return new_req
+
+
+_HTTP_OPENER = urllib.request.build_opener(_StripAuthRedirect)
 
 SESSION_COOKIE_NAME = "shamela_session"
 
@@ -267,7 +299,7 @@ def fetch_hf_file(rel_path: str, local_target: Path, timeout: int = 35) -> Path:
         headers["Authorization"] = f"Bearer {HF_TOKEN}"
     req = urllib.request.Request(url, headers=headers)
     tmp_path = local_target.with_suffix(local_target.suffix + ".tmp")
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
+    with _HTTP_OPENER.open(req, timeout=timeout) as resp:
         with open(tmp_path, "wb") as out:
             while True:
                 chunk = resp.read(262144)
@@ -281,6 +313,18 @@ def fetch_hf_file(rel_path: str, local_target: Path, timeout: int = 35) -> Path:
 def get_master_db_path() -> Path:
     local_master = CACHE_DIR / "master.db"
     if local_master.is_file() and local_master.stat().st_size > 100000:
+        return local_master
+    # Fast path: decompress bundled api/master.db.gz (2.7 MB -> 12.5 MB, 0 network calls!)
+    bundled_gz = API_DIR / "master.db.gz"
+    if bundled_gz.is_file():
+        tmp_path = local_master.with_suffix(".db.tmp")
+        with gzip.open(bundled_gz, "rb") as gf, open(tmp_path, "wb") as out:
+            while True:
+                chunk = gf.read(262144)
+                if not chunk:
+                    break
+                out.write(chunk)
+        os.replace(tmp_path, local_master)
         return local_master
     return fetch_hf_file("master.db", local_master, timeout=45)
 
@@ -505,7 +549,9 @@ class handler(BaseHTTPRequestHandler):
                 "authenticated": is_authenticated(self.headers),
                 "cloud_mode": True,
                 "source_type": HF_SOURCE_TYPE,
+                "hf_target": HF_BUCKET_ID if HF_SOURCE_TYPE == "bucket" else HF_DATASET_ID,
                 "has_hf_token": bool(HF_TOKEN),
+                "bundled_master_db": (API_DIR / "master.db.gz").is_file(),
             })
 
         if not is_authenticated(self.headers):
@@ -535,7 +581,10 @@ class handler(BaseHTTPRequestHandler):
                 return self.send_json({"cached": False, "translation": None})
             return self.send_json({"error": f"Endpoint not available in cloud-viewer mode: {path}"}, 404)
         except urllib.error.HTTPError as he:
-            return self.send_json({"error": f"Hugging Face HTTP {he.code}: check HF_TOKEN and HF_BUCKET_ID/HF_DATASET_ID"}, 502)
+            target = HF_BUCKET_ID if HF_SOURCE_TYPE == "bucket" else HF_DATASET_ID
+            return self.send_json({
+                "error": f"Hugging Face HTTP {he.code} on {HF_SOURCE_TYPE}:{target} (has_token={bool(HF_TOKEN)}). Check HF_TOKEN permissions and HF_BUCKET_ID/HF_DATASET_ID."
+            }, 502)
         except Exception as e:
             return self.send_json({"error": str(e)}, 500)
 
