@@ -1,0 +1,1 @@
+# Zero external dependencies required — api/index.py uses Python stdlib only for fast Vercel builds.

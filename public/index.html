@@ -1,0 +1,1056 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Shamela Viewer | الشاملة Extended</title>
+  <link rel="stylesheet" href="style.css?v=5.8">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Amiri:ital,wght@0,400;0,700;1,400&family=IBM+Plex+Sans+Arabic:wght@300;400;500;600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+</head>
+<body class="theme-light">
+  <!-- Top Navigation Header -->
+  <header class="app-header">
+    <div class="header-brand">
+      <span class="brand-title" id="t-brand-title">الشاملة Extended</span>
+      <span class="brand-badge" id="t-brand-badge">30,177 كتاب</span>
+    </div>
+
+    <!-- AI Reference & Global Verification Search -->
+    <div class="header-search">
+      <div class="search-input-wrapper">
+        <svg class="search-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <circle cx="11" cy="11" r="8"></circle>
+          <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+        </svg>
+        <input type="text" id="ai-verify-input" placeholder="تحقق من إحالة الذكاء الاصطناعي أو اسم الكتاب (مثال: 1003:81)..." autocomplete="off">
+        <button id="btn-verify" title="تحقق">فحص</button>
+      </div>
+    </div>
+
+    <!-- Actions & Controls -->
+    <div class="header-controls">
+      <!-- Bookmarks Quick View (Green Button) -->
+      <button class="btn-control btn-bookmarks-view" id="btn-open-bookmarks" title="Bookmarks Library & Tabs / مكتبة العلامات المرجعية">
+        <svg class="header-icon icon-bookmark-lib" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1-2.5-2.5Z"></path>
+          <path d="M6 6h10"></path>
+          <path d="M6 10h10"></path>
+          <path d="M19 14l-3-3-3 3"></path>
+        </svg>
+        <span class="btn-label" id="t-bookmarks-btn">العلامات</span>
+        <span class="bookmark-count-badge" id="bookmark-count-badge" style="display: none;">0</span>
+      </button>
+
+      <!-- Bookmark Current Page (Orange Button) -->
+      <button class="btn-control btn-bookmark-add" id="btn-bookmark-current-page" title="Bookmark This Page / إضافة علامة لهذه الصفحة">
+        <svg class="header-icon icon-bookmark-add" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"></path>
+          <line x1="12" y1="7" x2="12" y2="13"></line>
+          <line x1="9" y1="10" x2="15" y2="10"></line>
+        </svg>
+        <span class="btn-label" id="t-bookmark-add-btn">حفظ علامة</span>
+      </button>
+
+      <!-- Instant Scholarly Translation Button -->
+      <button class="btn-control btn-translate" id="btn-open-translate" title="Page Translation & Verification / ترجمة الصفحة وتوثيق النص">
+        <svg class="header-icon icon-translate" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="m5 8 6 6"></path>
+          <path d="m4 14 6-6 2-3"></path>
+          <path d="M2 5h12"></path>
+          <path d="M7 2h1"></path>
+          <path d="m22 22-5-10-5 10"></path>
+          <path d="M14 18h6"></path>
+        </svg>
+        <span class="btn-label" id="t-translate-btn">ترجمة</span>
+        <span class="translate-cached-indicator" id="translate-cached-indicator" style="display: none;" title="Cached translation available"></span>
+      </button>
+
+
+
+      <!-- Golden Shamela Opt-In Toggle -->
+      <label class="toggle-pill" title="تضمين الشاملة الذهبية (نصوص OCR)">
+        <input type="checkbox" id="chk-golden-toggle">
+        <span class="pill-label" id="t-golden-toggle">الكتب الذهبية (OCR)</span>
+      </label>
+
+      <!-- Category 43 (Abu 'Ubayd al-Jaza'iri) Opt-In Toggle -->
+      <label class="toggle-pill" title="تضمين مكتبة أبي عبيد الجزائري (43)">
+        <input type="checkbox" id="chk-cat43-toggle">
+        <span class="pill-label" id="t-cat43-toggle">أبو عبيد (43)</span>
+      </label>
+
+      <!-- Markdown Viewer Launcher -->
+      <button class="btn-control" id="btn-open-markdown-toolbar" title="Open Markdown File (.md) / فتح ملف ماركداون">
+        <span>📄 Markdown</span>
+      </button>
+
+      <!-- Settings / Database Path Modal Toggle -->
+      <button class="btn-control" id="btn-settings-toggle" title="Library Database Settings / إعدادات المكتبة">
+        <span>⚙️</span>
+      </button>
+
+      <!-- Language Toggle -->
+      <button class="btn-control" id="btn-lang-toggle" title="Switch Language / تغيير اللغة">
+        <span id="lang-indicator">English</span>
+      </button>
+
+      <!-- Theme Toggle -->
+      <button class="btn-control" id="btn-theme-toggle" title="تبديل النمط النهاري / الليلي">
+        <span id="theme-icon">🌙</span>
+      </button>
+    </div>
+  </header>
+
+  <!-- Main Grid Workspace -->
+  <main class="app-workspace">
+    <!-- Left Sidebar: Library & Book Catalog -->
+    <aside class="sidebar-catalog" id="sidebar-catalog">
+      <div class="sidebar-header">
+        <h3 id="t-library-sections">أقسام المكتبة</h3>
+        <select id="select-category" class="select-category">
+          <option value="">جميع الأقسام (42 قسماً)</option>
+        </select>
+      </div>
+
+      <!-- Quick Book Search -->
+      <div class="catalog-search-box">
+        <input type="text" id="book-filter-input" placeholder="ابحث في عناوين الكتب والمؤلفين..." autocomplete="off">
+      </div>
+
+      <!-- Book List Container -->
+      <div class="book-list-container" id="book-list-container">
+        <div class="loading-spinner" id="books-loading">جاري تحميل الفهرس...</div>
+        <ul class="book-list" id="book-list"></ul>
+      </div>
+
+      <!-- Pagination Footer -->
+      <div class="catalog-pagination" id="catalog-pagination">
+        <button id="btn-prev-books" disabled>السابق</button>
+        <span id="catalog-page-info">1 / 1</span>
+        <button id="btn-next-books">التالي</button>
+      </div>
+    </aside>
+
+    <!-- Center Canvas: The Reading Surface -->
+    <section class="reader-surface" id="reader-surface">
+      <!-- Reader Header Bar -->
+      <div class="reader-toolbar">
+        <div class="book-info-banner">
+          <button class="btn-icon" id="btn-toggle-catalog" title="إخفاء / إظهار الفهرس">☰</button>
+          <div class="title-meta-group">
+            <h1 class="active-book-title" id="active-book-title">اختر كتاباً للقراءة</h1>
+            <span class="active-book-author" id="active-book-author">المؤلف</span>
+          </div>
+          <span class="badge-tag" id="active-book-badge" style="display:none;"></span>
+        </div>
+
+        <!-- Reader Tools -->
+        <div class="reader-tools-group">
+          <!-- Harakat Toggle -->
+          <button class="btn-tool" id="btn-toggle-harakat" title="إظهار / إخفاء التشكيل">
+            <span>تَشْكِيل</span>
+          </button>
+
+          <!-- In-Book Search Toggle -->
+          <button class="btn-tool" id="btn-toggle-book-search" title="بحث داخل الكتاب الحالي">
+            <span>🔍 بحث</span>
+          </button>
+
+          <!-- In-Book Quick In-Place Page Translation Button -->
+          <button class="btn-tool btn-quick-translate" id="btn-quick-translate" title="ترجمة سريعة فورية داخل الصفحة / Quick In-Place Page Translation">
+            <span class="btn-quick-trans-icon">🌐</span>
+            <span id="btn-quick-trans-label">ترجمة</span>
+          </button>
+
+          <!-- In-Book Translation Studio Dialog Trigger -->
+          <button class="btn-tool btn-reader-translate" id="btn-reader-translate" title="استوديو الترجمة المقارنة والتحقيق / Translation Studio">
+            <span>⚙️ استوديو الترجمة</span>
+          </button>
+
+          <!-- Font Size Adjusters -->
+          <div class="font-size-controls">
+            <button class="btn-tool-sm" id="btn-font-dec" title="تصغير الخط">A-</button>
+            <span id="font-size-label">100%</span>
+            <button class="btn-tool-sm" id="btn-font-inc" title="تكبير الخط">A+</button>
+          </div>
+
+          <!-- TOC Toggle -->
+          <button class="btn-tool" id="btn-toggle-toc" title="الفهرس التفصيلي">
+            <span>📑 الفهرس</span>
+          </button>
+
+          <!-- Export Dropdown -->
+          <div class="dropdown-container">
+            <button class="btn-tool btn-export" id="btn-export-dropdown">تصدير ▾</button>
+            <div class="dropdown-menu export-dropdown-menu" id="export-menu">
+              <div class="dropdown-group-label" id="t-export-single-title">📄 الصفحة المعروضة (Single Page)</div>
+              <button id="btn-export-page-md">تصدير الصفحة (Markdown .md)</button>
+              <button id="btn-export-page-print">طباعة الصفحة (PDF)</button>
+
+              <div class="dropdown-separator"></div>
+
+              <div class="dropdown-group-label" id="t-export-full-title">📚 الكتاب كاملاً (Whole Book)</div>
+              <button id="btn-export-book-md">📄 تصدير الكتاب كاملاً (Markdown .md)</button>
+              <button id="btn-export-book-pdf">⬇️ تحميل الكتاب كاملاً بصيغة (PDF المباشر)</button>
+              <button id="btn-export-book-print">🖨️ معاينة وطباعة الكتاب كاملاً (Print / Browser PDF)</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- In-Book Search Drawer (Collapsible) -->
+      <div class="in-book-search-drawer" id="in-book-search-drawer" style="display: none;">
+        <div class="search-input-row">
+          <input type="text" id="book-search-input" placeholder="ابحث عن كلمة أو عبارة داخل هذا الكتاب...">
+          <button id="btn-run-book-search">بحث</button>
+          <button class="btn-close" id="btn-close-book-search">✕</button>
+        </div>
+        <div class="search-results-list" id="book-search-results"></div>
+      </div>
+
+      <!-- Golden Shamela OCR Notice Banner -->
+      <div class="ocr-provenance-banner" id="ocr-banner" style="display: none;">
+        ⚠️ <span id="t-ocr-banner-text">تنبيه تحقيقي: هذا الكتاب مستخرج من الشاملة الذهبية (نص ممسوح ضوئياً / OCR قد يحتوي على تصحيف أو سقط).</span>
+      </div>
+
+      <!-- Main Page Text Reader -->
+      <div class="page-viewport" id="page-viewport">
+        <div class="empty-state-card" id="empty-state">
+          <h2 id="t-empty-title">مرحباً بك في قارئ الشاملة Extended</h2>
+          <p id="t-empty-desc">اختر قسماً وكتاباً من القائمة الجانبية، أو الصق إحالة الذكاء الاصطناعي في شريط الفحص أعلاه.</p>
+          <div class="quick-stats-row">
+            <div class="stat-box"><strong id="stat-official-num">8,593</strong> <span id="t-stat-official">كتاب رسمي موثق</span></div>
+            <div class="stat-box"><strong id="stat-golden-num">21,584</strong> <span id="t-stat-golden">كتاب ذهبي فريد</span></div>
+            <div class="stat-box"><strong id="stat-disciplines-num">42</strong> <span id="t-stat-sciences">علماً شرعياً ولغوياً</span></div>
+          </div>
+        </div>
+
+        <article class="page-content" id="page-content" style="display: none;">
+          <header class="page-header-meta">
+            <span class="part-indicator" id="page-part-indicator">الجزء: 1</span>
+            <span class="page-indicator" id="page-num-indicator">الصفحة: 1</span>
+          </header>
+          <div class="page-body-text" id="page-body-text"></div>
+          <div class="page-footnotes-container" id="page-footnotes-container" style="display: none;">
+            <hr class="footnote-rule">
+            <div class="footnotes-text" id="page-footnotes-text"></div>
+          </div>
+        </article>
+      </div>
+
+      <!-- Bottom Pager Bar -->
+      <footer class="reader-pager" id="reader-pager">
+        <button class="btn-pager" id="btn-first-page" title="أول صفحة (Home)">|◄</button>
+        <button class="btn-pager" id="btn-prev-page" title="الصفحة السابقة (ArrowRight)">◄ السابق</button>
+        
+        <div class="pager-input-group">
+          <span id="t-pager-page-label">صفحة</span>
+          <input type="number" id="input-jump-page" min="1" value="1">
+          <span id="t-pager-of-label">من</span>
+          <span id="total-pages-label">-</span>
+        </div>
+
+        <button class="btn-pager" id="btn-next-page" title="الصفحة التالية (ArrowLeft)">التالي ►</button>
+        <button class="btn-pager" id="btn-last-page" title="آخر صفحة (End)">►|</button>
+      </footer>
+    </section>
+
+    <!-- Right Sidebar: Table of Contents (TOC) -->
+    <aside class="sidebar-toc" id="sidebar-toc">
+      <div class="toc-header">
+        <h3 id="t-toc-title">فهرس المحتويات</h3>
+        <button class="btn-icon" id="btn-close-toc">✕</button>
+      </div>
+      <div class="toc-filter-box">
+        <input type="text" id="toc-filter-input" placeholder="ابحث في الفهرس...">
+      </div>
+      <div class="toc-tree-container" id="toc-tree-container">
+        <ul class="toc-tree" id="toc-tree">
+          <li class="toc-empty">لا يوجد فهرس معروض</li>
+        </ul>
+      </div>
+    </aside>
+  </main>
+
+  <!-- Database Settings Modal -->
+  <div class="modal-backdrop" id="modal-settings" style="display: none;">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3 id="t-settings-title">⚙️ Library Database Settings / إعدادات المكتبة</h3>
+        <button class="btn-icon" id="btn-close-settings">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="settings-status-box" id="settings-status-box">
+          <span class="status-indicator-dot online"></span>
+          <span id="settings-status-text">Connected: 30,177 Books indexed</span>
+        </div>
+        
+        <div class="settings-field-group">
+          <label class="settings-label" id="t-settings-path-label">Active Database Directory (مسار مجلد المكتبة):</label>
+          <div class="settings-input-row">
+            <input type="text" id="input-db-path" spellcheck="false" placeholder="C:\Assistants\Tareeq As Sahih Tool\Shamela_Extended">
+            <button id="btn-save-db-path" class="btn-primary">Save & Connect</button>
+          </div>
+          <div class="settings-hint" id="settings-feedback-hint">Point this to any Shamela_Extended directory containing master.db and category folders.</div>
+        </div>
+
+        <div class="suggested-paths-section">
+          <span class="suggested-title" id="t-settings-suggested">Detected Local Databases (المسارات المكتشفة):</span>
+          <div class="suggested-buttons-list" id="suggested-paths-list"></div>
+        </div>
+
+        <hr class="settings-divider">
+
+        <!-- User Data Folder & Exports Section in Settings -->
+        <div class="settings-field-group">
+          <div class="user-folder-header-row">
+            <label class="settings-label" id="t-settings-user-folder-title">👤 User Data Folder (مجلد بيانات المستخدم والتصدير):</label>
+            <span class="user-status-pill online" id="user-folder-status-pill">Active / نشط</span>
+          </div>
+          <div class="settings-input-row">
+            <input type="text" id="input-user-folder-path" readonly spellcheck="false" placeholder="c:\Assistants\Tareeq As Sahih Tool\shamela-viewer\user">
+            <button id="btn-init-user-folder" class="btn-primary" title="Initialize or verify user folder">Create / Verify Folder</button>
+          </div>
+          <div class="user-data-stats-row">
+            <div class="stat-chip">
+              <span class="stat-label" id="t-stat-bm">Bookmarks</span>
+              <span class="stat-val" id="stat-user-bookmarks">0</span>
+            </div>
+            <div class="stat-chip">
+              <span class="stat-label" id="t-stat-md">Exported Books (.md)</span>
+              <span class="stat-val" id="stat-user-exports-md">0</span>
+            </div>
+            <div class="stat-chip">
+              <span class="stat-label" id="t-stat-pdf">Exported Books (PDF/HTML)</span>
+              <span class="stat-val" id="stat-user-exports-pdf">0</span>
+            </div>
+          </div>
+          <div class="settings-hint" id="settings-user-hint">All exported whole books, bookmarks, and user configurations are stored safely in this folder.</div>
+        </div>
+
+        <hr class="settings-divider">
+
+        <!-- Saved API Keys & Translation Engines Section -->
+        <div class="settings-field-group api-keys-manager-section">
+          <div class="api-keys-section-header">
+            <label class="settings-label" id="t-settings-api-title">🔑 Saved API Keys & Translation Engines (مفاتيح الذكاء الاصطناعي للترجمة):</label>
+            <span class="api-keys-count-pill" id="api-keys-count-pill">0 keys saved</span>
+          </div>
+
+          <div class="api-keys-table-container">
+            <table class="api-keys-table">
+              <thead>
+                <tr>
+                  <th id="th-api-provider">Provider / المحرك</th>
+                  <th id="th-api-name">Key Name / التسمية</th>
+                  <th id="th-api-key">API Key Token / المفتاح</th>
+                  <th id="th-api-actions">Action / حذف</th>
+                </tr>
+              </thead>
+              <tbody id="api-keys-tbody">
+                <tr><td colspan="4" class="empty-cell">لا توجد مفاتيح محفوظة حالياً / No API keys saved yet</td></tr>
+              </tbody>
+            </table>
+          </div>
+
+          <!-- Add / Save New API Key Box -->
+          <div class="add-api-key-box">
+            <div class="add-api-key-header">
+              <h5 id="t-add-api-key-title">➕ Add & Save API Key (إضافة وحفظ مفتاح جديد):</h5>
+            </div>
+
+            <div class="add-api-key-form">
+              <!-- Row 1: Engine Provider & Optional Name -->
+              <div class="form-row form-row-2col">
+                <div class="form-field">
+                  <label class="field-label" for="select-api-provider">1. Select AI Provider / اختر المحرك:</label>
+                  <select id="select-api-provider" class="form-select-styled">
+                    <option value="gemini" selected>🌟 Google Gemini Flash (Google AI Studio - Free Key)</option>
+                    <option value="groq">⚡ Groq Cloud (Qwen 2.5 32B / Llama 3.3 - Free Key)</option>
+                    <option value="openai">OpenAI (GPT-4o)</option>
+                    <option value="anthropic">Anthropic (Claude 3.5)</option>
+                    <option value="custom">Custom / Other API</option>
+                  </select>
+                </div>
+
+                <div class="form-field">
+                  <label class="field-label" for="input-api-name">2. Key Name / اسم المفتاح (اختياري):</label>
+                  <input type="text" id="input-api-name" class="form-input-styled" placeholder="e.g. My Gemini Key / اسم المفتاح...">
+                </div>
+              </div>
+
+              <!-- Row 2: Full Width Key Input with Visibility Toggle -->
+              <div class="form-field full-width">
+                <label class="field-label" for="input-api-key">3. Paste API Key / الصق مفتاح الـ API هنا:</label>
+                <div class="api-key-input-wrapper">
+                  <input type="password" id="input-api-key" class="form-input-styled key-token-input" placeholder="Paste your API key (AQ... or AIza... or gsk_...)">
+                  <button type="button" class="btn-toggle-key-visibility" id="btn-toggle-key-visibility" title="Show / Hide Key">🔓</button>
+                </div>
+                <div class="field-helper-text" id="api-key-helper-text">
+                  Supports new Google AI Studio keys (<code>AQ...</code>), classic Gemini keys (<code>AIza...</code>), and Groq Cloud keys (<code>gsk_...</code>).
+                </div>
+              </div>
+
+              <!-- Row 3: Prominent Save Button -->
+              <div class="form-actions-row">
+                <button id="btn-save-api-key" class="btn-save-key-prominent" type="button">
+                  <span>💾</span>
+                  <span id="t-btn-save-key-text">Save API Key / حفظ المفتاح</span>
+                </button>
+                <span class="save-status-msg" id="api-key-save-status"></span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Quick link to Translation Studio -->
+          <div class="settings-quick-translate-banner">
+            <span>🌐 Ready to translate classical pages?</span>
+            <button class="btn-tool-sm" id="btn-quick-open-translate" type="button">Open Translation Studio (فتح شاشة الترجمة) →</button>
+          </div>
+
+          <!-- Quick Translation Defaults Configuration -->
+          <div class="quick-trans-settings-box">
+            <div class="add-api-key-header">
+              <h5>⚙️ Quick Translate Button Defaults (إعدادات زر الترجمة السريعة المباشرة):</h5>
+              <p class="section-desc">اضبط المحرك والنموذج واللغة المستهدفة لزر الترجمة السريعة <code>[🌐 ترجمة]</code> في شريط القراءة للترجمة الفورية بضغطة واحدة.</p>
+            </div>
+            <div class="form-row-3col">
+              <div class="form-field-group">
+                <label for="select-default-trans-provider">Default Engine (المحرك الافتراضي):</label>
+                <select id="select-default-trans-provider" class="form-select-styled">
+                  <option value="groq" selected>⚡ Groq Cloud (Qwen 3.8 / GPT-OSS - Ultra Fast)</option>
+                  <option value="gemini">🌟 Google Gemini (AI Studio - 500 RPD)</option>
+                  <option value="google_unofficial">🌐 Google Translate (Free - No Key)</option>
+                  <option value="ollama">💻 Ollama Local (Offline)</option>
+                </select>
+              </div>
+              <div class="form-field-group">
+                <label for="select-default-trans-model">Default Model (النموذج الافتراضي):</label>
+                <select id="select-default-trans-model" class="form-select-styled">
+                  <option value="qwen/qwen3.8-27b" selected>qwen/qwen3.8-27b (1,000 RPD / Classical Arabic)</option>
+                  <option value="openai/gpt-oss-120b">openai/gpt-oss-120b (1,000 RPD / 120B Deep)</option>
+                  <option value="allam-2-7b">allam-2-7b (Saudi Allam Arabic)</option>
+                  <option value="openai/gpt-oss-20b">openai/gpt-oss-20b (Instant 20B)</option>
+                </select>
+              </div>
+              <div class="form-field-group">
+                <label for="select-default-trans-lang">Default Language (لغة الترجمة):</label>
+                <select id="select-default-trans-lang" class="form-select-styled">
+                  <option value="en" selected>English (الإنجليزية / Academic English)</option>
+                  <option value="ur">Urdu (الأردية / اردو فصیح)</option>
+                  <option value="hinglish">Hinglish (هنجلش / Roman Urdu-Hindi)</option>
+                  <option value="hi">Hindi (الهندية / हिंदी)</option>
+                </select>
+              </div>
+            </div>
+            <div class="form-actions-row" style="margin-top: 14px;">
+              <button id="btn-save-default-trans-settings" class="btn-save-key-prominent" type="button">
+                <span>💾</span>
+                <span>Save Quick Translate Settings / حفظ إعدادات الترجمة السريعة</span>
+              </button>
+              <span class="save-status-msg" id="default-trans-save-status"></span>
+            </div>
+          </div>
+        </div>
+
+        <hr class="settings-divider">
+
+        <!-- Network Access (Wi-Fi / LAN) Section in Settings -->
+        <div class="settings-field-group" id="settings-network-group">
+          <label class="settings-label" id="t-settings-network-title">📶 Network Access / الوصول عبر الشبكة (Wi-Fi / LAN):</label>
+          <div class="settings-input-row">
+            <select id="select-network-access" class="form-select-styled" style="flex: 1;">
+              <option value="local">🔒 Local Only (127.0.0.1) — هذا الجهاز فقط</option>
+              <option value="lan">📶 Same Wi-Fi / LAN (0.0.0.0) — جميع الأجهزة على نفس الواي فاي</option>
+            </select>
+            <button id="btn-save-network-access" class="btn-primary" type="button">Save / حفظ</button>
+          </div>
+          <div class="settings-hint" id="settings-network-hint">
+            When set to Wi-Fi / LAN, restart <code>server.py</code> and open the LAN URL below on your phone or tablet.
+          </div>
+          <div id="settings-lan-urls" style="margin-top: 8px; font-size: 0.85rem; color: var(--accent); font-weight: 600;"></div>
+        </div>
+
+        <hr class="settings-divider">
+
+        <!-- Markdown Document Viewer Section in Settings -->
+        <div class="settings-field-group">
+          <label class="settings-label" id="t-settings-md-title">📄 Markdown Document Viewer (عارض ملفات الماركداون):</label>
+          <div class="settings-input-row">
+            <input type="text" id="input-md-file-path" spellcheck="false" placeholder="docs/notes.md or C:\path\to\file.md">
+            <button id="btn-load-md-path" class="btn-primary">Load File</button>
+            <button id="btn-browse-md-file" class="btn-secondary">Browse (.md)...</button>
+          </div>
+          <div class="settings-hint" id="settings-md-hint">Drag & drop any .md file directly onto this window, or enter its path above. Each browser tab can view a separate file.</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Add Bookmark Popover / Canvas Card -->
+  <div class="popover-backdrop" id="popover-add-bookmark" style="display: none;">
+    <div class="popover-card">
+      <div class="popover-header">
+        <h4 id="t-bm-popover-title">🔖 Bookmark This Page / إضافة علامة مرجعية</h4>
+        <button class="btn-icon" id="btn-close-bookmark-popover">✕</button>
+      </div>
+      <div class="popover-body">
+        <div class="form-group">
+          <label class="form-label" id="t-bm-name-label">Bookmark Name (اسم العلامة):</label>
+          <input type="text" id="bm-input-title" class="form-input" placeholder="اسم العلامة...">
+          <div class="form-hint" id="t-bm-name-hint">You can change this name anytime / يمكنك تعديل هذا الاسم بحرية في أي وقت</div>
+        </div>
+
+        <div class="form-group">
+          <label class="form-label" id="t-bm-group-label">Select Group / Tab (اختر المجموعة):</label>
+          <select id="bm-select-group" class="form-select"></select>
+        </div>
+
+        <div class="form-group">
+          <div class="inline-create-group">
+            <input type="text" id="bm-input-new-group" class="form-input" placeholder="+ Create New Group / اسم مجموعة جديدة...">
+            <button id="btn-create-group-inline" class="btn-secondary">+ Add Group</button>
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label class="form-label" id="t-bm-note-label">Personal Note (ملاحظة علمية اختيارية):</label>
+          <textarea id="bm-input-note" class="form-textarea" rows="2" placeholder="أضف تعليقك أو فائدتك من هذه الصفحة..."></textarea>
+        </div>
+
+        <div class="bm-preview-box" id="bm-preview-box">
+          <div class="bm-preview-meta" id="bm-preview-meta">Book · Vol · Page</div>
+          <div class="bm-preview-text" id="bm-preview-text">Snippet preview...</div>
+        </div>
+
+        <div class="popover-actions">
+          <button id="btn-save-bookmark-confirm" class="btn-primary">حفظ في العلامات / Save</button>
+          <button id="btn-cancel-bookmark-popover" class="btn-secondary">إلغاء / Cancel</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Bookmarks & Research Groups Library Modal -->
+  <div class="modal-backdrop" id="modal-bookmarks" style="display: none;">
+    <div class="modal-card modal-card-xl bm-workspace-card">
+      
+      <!-- LEVEL 1: GROUPS OVERVIEW VIEW -->
+      <div id="bm-view-groups-list" class="bm-view-section">
+        <div class="modal-header">
+          <div class="modal-title-with-badge">
+            <h3 id="t-bm-modal-title">📁 Bookmarks & Research Groups / مكتبة العلامات ومجموعات البحث</h3>
+            <span class="badge-count" id="modal-groups-count-badge">0 groups</span>
+          </div>
+          <button class="btn-icon" id="btn-close-bookmarks-modal">✕</button>
+        </div>
+
+        <div class="modal-body bm-groups-overview-body">
+          <!-- Top Toolbar: Search Groups & Add Group Button -->
+          <div class="bm-controls-row">
+            <div class="bm-search-wrapper">
+              <input type="text" id="bm-groups-search-input" placeholder="ابحث في أسماء المجموعات والمجلدات... / Filter groups..." autocomplete="off">
+            </div>
+            <button id="btn-create-group-modal" class="btn-primary">+ New Group / إنشاء مجموعة جديدة</button>
+          </div>
+
+          <!-- Groups Folder Grid -->
+          <div class="bm-groups-grid" id="bm-groups-grid">
+            <!-- Dynamically populated group cards -->
+          </div>
+        </div>
+      </div>
+
+      <!-- LEVEL 2: GROUP DOSSIER / DETAIL VIEW -->
+      <div id="bm-view-group-detail" class="bm-view-section" style="display: none;">
+        <div class="modal-header bm-detail-header">
+          <div class="bm-detail-header-left">
+            <button class="btn-secondary btn-sm" id="btn-back-to-groups">
+              ← <span id="t-back-to-groups">All Groups / العودة إلى المجموعات</span>
+            </button>
+            <div class="bm-active-group-heading">
+              <span class="bm-group-folder-icon">📁</span>
+              <h3 id="bm-active-group-name">Group Name</h3>
+              <button class="btn-icon-subtle" id="btn-rename-active-group" title="Rename Group / تعديل اسم المجموعة">✏️</button>
+            </div>
+          </div>
+
+          <div class="bm-detail-header-actions">
+            <!-- New Note Dropdown -->
+            <div class="dropdown-container">
+              <button class="btn-primary btn-sm" id="btn-group-new-note-dropdown">
+                + <span id="t-new-note-btn">New Note / ملاحظة جديدة ▾</span>
+              </button>
+              <div class="dropdown-menu notes-dropdown-menu" id="group-new-note-menu">
+                <button id="btn-group-new-note-md">📄 Markdown Note (.md) / ملف ماركداون</button>
+                <button id="btn-group-new-note-txt">📝 Plain Text Note (.txt) / ملف نص عادي</button>
+              </div>
+            </div>
+
+            <!-- Upload Photo & PDF Button -->
+            <button class="btn-secondary btn-sm" id="btn-group-upload-photo" title="Upload Photo, Manuscript, or PDF / رفع صورة أو مخطوطة أو ملف PDF">
+              📷 <span id="t-upload-photo-btn">Upload Asset (Photo / PDF)</span>
+            </button>
+            <input type="file" id="group-photo-file-input" accept="image/*,application/pdf,.pdf" style="display: none;">
+
+            <!-- Export Group as ZIP Button -->
+            <button class="btn-tool-sm btn-export-zip-trigger" id="btn-export-group-zip" title="Export this bookmark group as ZIP Archive / تصدير المجموعة كأرشيف مضغوط">
+              📦 <span id="t-export-zip-btn">Export (ZIP)</span>
+            </button>
+
+            <button class="btn-icon" id="btn-close-detail-modal">✕</button>
+          </div>
+        </div>
+
+        <!-- Sub-Navigation Tabs inside the Group -->
+        <div class="bm-detail-subtabs" id="bm-detail-subtabs">
+          <button class="bm-subtab active" data-tab="bookmarks" id="subtab-bookmarks">
+            🔖 <span id="t-tab-pages">Bookmarked Pages / الصفحات المحفوظة</span>
+            <span class="subtab-badge" id="badge-tab-pages">0</span>
+          </button>
+          <button class="bm-subtab" data-tab="notes" id="subtab-notes">
+            📝 <span id="t-tab-notes">Personal Notes / الملاحظات البحثية</span>
+            <span class="subtab-badge" id="badge-tab-notes">0</span>
+          </button>
+          <button class="bm-subtab" data-tab="photos" id="subtab-photos">
+            🖼️ <span id="t-tab-photos">Photos & Manuscripts / الصور والمخطوطات</span>
+            <span class="subtab-badge" id="badge-tab-photos">0</span>
+          </button>
+        </div>
+
+        <div class="modal-body bm-detail-body">
+          <!-- 1. Bookmarked Pages Pane -->
+          <div class="bm-pane-content" id="bm-pane-pages">
+            <div class="bm-pane-search-row">
+              <input type="text" id="bm-pages-search-input" placeholder="ابحث في الصفحات المحفوظة أو النصوص المقتبسة في هذه المجموعة..." autocomplete="off">
+            </div>
+            <div class="bm-cards-list" id="bm-cards-list">
+              <!-- Dynamically populated bookmarks -->
+            </div>
+          </div>
+
+          <!-- 2. Personal Notes Pane -->
+          <div class="bm-pane-content" id="bm-pane-notes" style="display: none;">
+            <!-- Notes Cards Grid -->
+            <div id="bm-notes-list-view">
+              <div class="bm-notes-grid" id="bm-notes-grid">
+                <!-- Dynamically populated notes cards -->
+              </div>
+            </div>
+
+            <!-- Inline Note Editor View -->
+            <div id="bm-note-editor-view" style="display: none;">
+              <div class="note-editor-card">
+                <div class="note-editor-top">
+                  <div class="note-title-wrapper">
+                    <span class="note-type-badge" id="group-note-type-badge">MD</span>
+                    <input type="text" id="group-note-title-input" class="note-title-input" placeholder="عنوان الملاحظة / Note Title...">
+                  </div>
+
+                  <div class="note-type-toggle-wrap">
+                    <label id="t-format-type-label">Format / النوع:</label>
+                    <select id="group-note-format-select" class="select-note-format">
+                      <option value="markdown">Markdown (.md)</option>
+                      <option value="text">Plain Text (.txt)</option>
+                    </select>
+                  </div>
+
+                  <div class="note-editor-subtabs" id="group-note-subtabs">
+                    <button class="btn-tool-sm active" id="btn-group-note-tab-edit">✏️ Edit</button>
+                    <button class="btn-tool-sm" id="btn-group-note-tab-preview">📖 Preview</button>
+                  </div>
+
+                  <div class="note-editor-actions">
+                    <span class="note-timestamp-meta" id="group-note-timestamp"></span>
+                    <button class="btn-primary btn-sm" id="btn-group-save-note">💾 Save / حفظ</button>
+                    <button class="btn-secondary btn-sm" id="btn-group-cancel-note">← Close / إغلاق</button>
+                  </div>
+                </div>
+
+                <div class="note-editor-center">
+                  <textarea id="group-note-textarea" class="note-textarea" dir="auto" placeholder="اكتب ملاحظاتك وتخريجاتك البحثية هنا..."></textarea>
+                  <div id="group-note-preview-pane" class="note-preview-render md-rendered-document markdown-body" dir="auto" style="display: none;"></div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- 3. Photos & Manuscripts Pane -->
+          <div class="bm-pane-content" id="bm-pane-photos" style="display: none;">
+            <!-- Dropzone -->
+            <div class="photo-upload-dropzone" id="group-photo-dropzone">
+              <div class="dropzone-icon">📷</div>
+              <h4>اسحب وأفلت صور المخطوطات والوثائق هنا، أو اضغط للاختيار</h4>
+              <p>يدعم صيغ PNG, JPG, WEBP, GIF لتوثيق المخطوطات والصفحات القديمة</p>
+            </div>
+
+            <!-- Photos Grid -->
+            <div class="bm-photos-grid" id="bm-photos-grid">
+              <!-- Dynamically populated photo cards -->
+            </div>
+          </div>
+        </div>
+      </div>
+
+    </div>
+  </div>
+
+  <!-- Manuscript Photo Lightbox Modal -->
+  <div class="modal-backdrop" id="modal-photo-lightbox" style="display: none;">
+    <div class="lightbox-content">
+      <button class="lightbox-close-btn" id="btn-close-lightbox">✕</button>
+      <div class="lightbox-img-wrapper">
+        <img id="lightbox-img" src="" alt="Manuscript Preview">
+      </div>
+      <div class="lightbox-caption">
+        <h4 id="lightbox-title">Manuscript Photo</h4>
+        <span id="lightbox-meta"></span>
+        <button class="btn-secondary btn-sm" id="btn-lightbox-copy-embed">📋 Copy Markdown Embed</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Personal Research Notes & Documents Studio Modal -->
+  <div class="modal-backdrop" id="modal-research-notes" style="display: none;">
+    <div class="modal-card modal-card-xl notes-studio-card">
+      <div class="modal-header notes-studio-header">
+        <div class="notes-header-left">
+          <div class="modal-title-with-badge">
+            <h3 id="t-notes-studio-title">📝 Personal Research Notes & Documents / ملاحظات البحث والتحقيق</h3>
+            <span class="badge-count" id="notes-total-badge">0 notes</span>
+          </div>
+        </div>
+        <div class="notes-header-actions">
+          <!-- Create Dropdown -->
+          <div class="dropdown-container">
+            <button class="btn-primary btn-sm" id="btn-create-note-dropdown">+ New File / ملف جديد ▾</button>
+            <div class="dropdown-menu notes-dropdown-menu" id="create-note-menu">
+              <button id="btn-create-md-note">📄 New Markdown (.md) / ملف ماركداون</button>
+              <button id="btn-create-txt-note">📝 New Plain Text (.txt) / ملف نص عادي</button>
+            </div>
+          </div>
+
+          <!-- Upload Button -->
+          <button class="btn-secondary btn-sm" id="btn-upload-note-asset" title="Upload Image or Document / رفع صورة أو مستند">
+            📤 Upload Asset / رفع ملف
+          </button>
+
+          <button class="btn-icon" id="btn-close-notes-modal">✕</button>
+        </div>
+      </div>
+
+      <div class="modal-body notes-studio-body">
+        <div class="notes-studio-layout">
+          <!-- Left Explorer Sidebar: Notes & Uploaded Assets -->
+          <div class="notes-explorer-pane">
+            <div class="notes-search-box">
+              <input type="text" id="notes-search-input" placeholder="ابحث في الملاحظات أو الصور..." autocomplete="off">
+            </div>
+
+            <!-- Asset Filter Tabs -->
+            <div class="notes-filter-tabs" id="notes-filter-tabs">
+              <button class="notes-tab active" data-filter="all" id="tab-filter-all">الكل (All)</button>
+              <button class="notes-tab" data-filter="markdown" id="tab-filter-md">ماركداون (.md)</button>
+              <button class="notes-tab" data-filter="text" id="tab-filter-txt">نص (.txt)</button>
+              <button class="notes-tab" data-filter="image" id="tab-filter-img">صور (Images 🖼️)</button>
+            </div>
+
+            <!-- Drag & Drop hint zone -->
+            <div class="notes-drop-hint" id="notes-drop-hint">
+              <span>أفلت أي صورة أو ملف .md/.txt هنا لرفعه مباشرة</span>
+            </div>
+
+            <!-- Files Cards List -->
+            <div class="notes-files-list" id="notes-files-list">
+              <!-- Dynamically populated files -->
+            </div>
+          </div>
+
+          <!-- Right Viewer / Editor Pane -->
+          <div class="notes-editor-pane" id="notes-editor-pane">
+            <!-- Empty State -->
+            <div class="notes-editor-empty" id="notes-editor-empty">
+              <div class="notes-empty-icon">📝</div>
+              <h4 id="t-notes-empty-title">Select a research note or create a new file</h4>
+              <p id="t-notes-empty-desc">اختر ملفاً من القائمة الجانبية أو أنشئ ملاحظة جديدة بصيغة ماركداون (.md) أو نص عادي (.txt)، أو ارفع صور المخطوطات والوثائق العلمية.</p>
+              <div class="notes-empty-actions">
+                <button class="btn-primary" id="btn-empty-create-md">+ New Markdown Note (.md)</button>
+                <button class="btn-secondary" id="btn-empty-create-txt">+ New Plain Text (.txt)</button>
+                <button class="btn-secondary" id="btn-empty-upload-img">🖼️ Upload Image / رفع صورة</button>
+              </div>
+            </div>
+
+            <!-- Active Note Viewer & Editor -->
+            <div class="notes-editor-container" id="notes-editor-container" style="display: none;">
+              <!-- Top Toolbar -->
+              <div class="notes-editor-topbar">
+                <div class="note-title-wrapper">
+                  <span class="note-type-icon" id="active-note-type-icon">📄</span>
+                  <input type="text" id="active-note-title-input" class="note-title-input" spellcheck="false" placeholder="اسم الملف...">
+                </div>
+
+                <div class="note-format-selector-wrap">
+                  <label class="note-format-label" id="t-note-format-label">Type / النوع:</label>
+                  <select id="select-note-format" class="select-note-format">
+                    <option value="markdown">Markdown (.md)</option>
+                    <option value="text">Plain Text (.txt)</option>
+                  </select>
+                </div>
+
+                <!-- View Mode Buttons (For Markdown) -->
+                <div class="note-view-mode-group" id="note-view-mode-group">
+                  <button class="btn-tool-sm active" id="btn-mode-edit" title="Edit Mode / وضع التحرير">✏️ Edit</button>
+                  <button class="btn-tool-sm" id="btn-mode-split" title="Split Mode / محرر ومعاينة">🌓 Split</button>
+                  <button class="btn-tool-sm" id="btn-mode-preview" title="Preview Mode / معاينة منسقة">📖 Preview</button>
+                </div>
+
+                <!-- Actions -->
+                <div class="note-top-actions">
+                  <span class="note-save-status" id="note-save-status">✓ Saved</span>
+                  <button class="btn-primary btn-sm" id="btn-save-note">💾 Save / حفظ</button>
+                  <button class="btn-secondary btn-sm" id="btn-download-note" title="Download to PC / تنزيل للجهاز">⬇️ Export</button>
+                </div>
+              </div>
+
+              <!-- Markdown Quick Formatting Toolbar -->
+              <div class="notes-markdown-toolbar" id="notes-markdown-toolbar">
+                <button class="md-tool-btn" data-action="bold" title="Bold / عريض"><strong>B</strong></button>
+                <button class="md-tool-btn" data-action="italic" title="Italic / مائل"><em>I</em></button>
+                <button class="md-tool-btn" data-action="h1" title="Heading 1 / عنوان 1">H1</button>
+                <button class="md-tool-btn" data-action="h2" title="Heading 2 / عنوان 2">H2</button>
+                <button class="md-tool-btn" data-action="h3" title="Heading 3 / عنوان 3">H3</button>
+                <span class="toolbar-sep"></span>
+                <button class="md-tool-btn" data-action="quote" title="Quote / اقتباس علمي">❝ Quote</button>
+                <button class="md-tool-btn" data-action="bullet" title="Bullet List / قائمة نقطية">• List</button>
+                <button class="md-tool-btn" data-action="numlist" title="Numbered List / قائمة رقمية">1. List</button>
+                <button class="md-tool-btn" data-action="table" title="Insert Table / جدول">⊞ Table</button>
+                <button class="md-tool-btn" data-action="code" title="Code / كود">&lt;/&gt;</button>
+                <span class="toolbar-sep"></span>
+                <button class="md-tool-btn btn-insert-shamela-ref" id="btn-insert-shamela-ref" title="Insert Current Shamela Page Ref / إدراج إحالة الصفحة الحالية">
+                  📌 Current Shamela Ref
+                </button>
+                <button class="md-tool-btn btn-insert-image-ref" id="btn-insert-image-picker" title="Insert Uploaded Image / إدراج صورة مرفوعة">
+                  🖼️ Insert Image
+                </button>
+              </div>
+
+              <!-- Content Surfaces -->
+              <div class="notes-content-surfaces" id="notes-content-surfaces">
+                <!-- Textarea Editor -->
+                <div class="note-editor-pane-raw" id="note-editor-pane-raw">
+                  <textarea id="note-raw-textarea" class="note-textarea" spellcheck="false" placeholder="اكتب ملاحظاتك وتخريجاتك وبحوثك هنا..."></textarea>
+                  <div class="note-editor-footer">
+                    <span id="note-word-char-count">0 words · 0 characters</span>
+                  </div>
+                </div>
+
+                <!-- Live Markdown Preview Surface -->
+                <div class="note-preview-pane" id="note-preview-pane" style="display: none;">
+                  <div class="note-preview-render md-rendered-document markdown-body" id="note-preview-render" dir="auto"></div>
+                </div>
+              </div>
+
+              <!-- Dedicated Image Viewer Canvas -->
+              <div class="notes-image-viewer" id="notes-image-viewer" style="display: none;">
+                <div class="image-viewer-toolbar">
+                  <button class="btn-tool-sm" id="btn-img-zoom-in">🔍+ Zoom In</button>
+                  <button class="btn-tool-sm" id="btn-img-zoom-out">🔍- Zoom Out</button>
+                  <button class="btn-tool-sm" id="btn-img-zoom-reset">100% Reset</button>
+                  <button class="btn-primary btn-sm" id="btn-copy-img-markdown">📋 Copy Markdown Tag (![alt](url))</button>
+                </div>
+                <div class="image-viewer-canvas" id="image-viewer-canvas">
+                  <img id="active-image-preview" src="" alt="Uploaded asset preview">
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Instant Scholarly Translation Modal / Canvas -->
+  <div class="modal-backdrop" id="modal-translate" style="display: none;">
+    <div class="modal-card modal-card-xl translate-modal-card">
+      <div class="modal-header">
+        <div class="modal-title-with-badge">
+          <h3 id="t-translate-modal-title">🌐 Instant Scholarly Translation & Verification / ترجمة الصفحة وتوثيق النص</h3>
+          <span class="badge-tag" id="translate-page-meta">Page 1</span>
+          <span class="badge-tag badge-cache" id="translate-cache-status-badge" style="display: none;">💾 مخزن بالكاش (Local Cache)</span>
+        </div>
+        <button class="btn-icon" id="btn-close-translate-modal">✕</button>
+      </div>
+
+      <div class="modal-body translate-modal-body">
+        <!-- Configuration & Action Toolbar -->
+        <div class="translate-toolbar-card">
+          <div class="translate-config-row">
+            <div class="config-col">
+              <label class="form-label" id="t-trans-provider-label">Translation Engine (محرك الترجمة):</label>
+              <select id="select-translate-provider" class="form-select">
+                <option value="gemini" selected>🌟 Google Gemini Flash (Google AI Studio - Free & Fast)</option>
+                <option value="groq">⚡ Groq Cloud (Qwen 2.5 32B / Llama 3.3 - Ultra Fast)</option>
+                <option value="google_unofficial">🌐 Google Translate (Unofficial / Free - No Key)</option>
+                <option value="ollama">💻 Local Offline LLM (Ollama localhost:11434)</option>
+              </select>
+            </div>
+
+            <div class="config-col" id="col-translate-model">
+              <label class="form-label" id="t-trans-model-label">Model (النموذج):</label>
+              <select id="select-translate-model" class="form-select">
+                <option value="gemini-3.1-flash-lite">gemini-3.1-flash-lite (500 RPD / موصى به)</option>
+                <option value="gemini-3.5-flash-lite">gemini-3.5-flash-lite</option>
+                <option value="gemini-3.8-flash">gemini-3.8-flash</option>
+              </select>
+            </div>
+
+            <div class="config-col" id="col-translate-lang">
+              <label class="form-label" id="t-trans-lang-label">Language (اللغة المستهدفة):</label>
+              <select id="select-translate-lang" class="form-select">
+                <option value="en" selected>English (الإنجليزية / Academic English)</option>
+                <option value="ur">Urdu (الأردية / اردو فصیح)</option>
+                <option value="hinglish">Hinglish (هنجلش / Roman Urdu-Hindi)</option>
+                <option value="hi">Hindi (الهندية / हिंदी)</option>
+              </select>
+            </div>
+
+            <div class="config-col config-col-actions">
+              <label class="form-label">&nbsp;</label>
+              <button id="btn-execute-translate" class="btn-primary">
+                <span id="trans-btn-icon">🌐</span>
+                <span id="t-btn-run-translate">ترجمة الصفحة / Translate</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- Status & Cache Meta Subbar -->
+          <div class="translate-status-subbar" id="translate-status-subbar">
+            <div class="api-key-status-indicator" id="trans-api-key-status">
+              <span class="status-dot online"></span>
+              <span id="trans-api-key-text">Checking saved key...</span>
+            </div>
+            <div class="cache-actions-wrap">
+              <span class="cache-time-label" id="trans-cache-timestamp"></span>
+              <button class="btn-secondary btn-xs" id="btn-refresh-translate" title="Re-translate page (bypass cache) / إعادة الترجمة بدون الكاش" style="display: none;">
+                🔄 Re-translate (Bypass Cache)
+              </button>
+              <button class="btn-secondary btn-xs" id="btn-copy-translation" title="Copy Translation / نسخ الترجمة" style="display: none;">
+                📋 Copy
+              </button>
+              <button class="btn-secondary btn-xs" id="btn-export-translation-md" title="Download Markdown / حفظ كملف ماركداون" style="display: none;">
+                ⬇️ Export (.md)
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Side-by-Side Dual Pane Canvas -->
+        <div class="translate-split-grid">
+          <!-- Right: Arabic Original Text -->
+          <div class="translate-pane pane-arabic">
+            <div class="pane-header">
+              <span class="pane-title" id="t-pane-ar-title">📜 النص العربي الأصلي (Original Arabic)</span>
+              <span class="pane-meta" id="translate-ar-words-count">0 كلمات</span>
+            </div>
+            <div class="pane-body" id="translate-arabic-source"></div>
+          </div>
+
+          <!-- Left: English Verbatim Scholarly Translation -->
+          <div class="translate-pane pane-english">
+            <div class="pane-header">
+              <span class="pane-title" id="t-pane-en-title">🇬🇧 الترجمة التحقيقية الدقيقة (Scholarly Translation)</span>
+              <span class="pane-meta" id="translate-en-words-count">0 words</span>
+            </div>
+            <div class="pane-body" id="translate-english-result">
+              <div class="translate-placeholder" id="translate-placeholder">
+                <div class="trans-ph-icon">🌐</div>
+                <p id="t-trans-ph-text">اضغط على زر <strong>ترجمة الصفحة</strong> لبدء الترجمة التحقيقية الفورية، أو اختر المحرك المناسب أعلاه.</p>
+                <p class="trans-ph-subtext">تُحفظ الترجمة تلقائياً في مجلد الكاش المحلي <code>user/cache/translations/</code> لتصفح فوري مستقبلاً دون أي استهلاك إضافي.</p>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Hidden File Input for Assets Upload -->
+  <input type="file" id="input-upload-asset" accept="image/*,.md,.markdown,.txt" multiple style="display: none;">
+
+  <!-- Hidden File Input for Markdown -->
+  <input type="file" id="input-file-markdown" accept=".md,.markdown,.txt" style="display: none;">
+
+  <!-- Modal: Export Bookmark Group as ZIP Options -->
+  <div class="modal-backdrop" id="modal-export-zip" style="display: none;">
+    <div class="modal-card modal-card-sm zip-export-card">
+      <div class="modal-header">
+        <div class="modal-title-with-badge">
+          <h3 id="t-zip-export-title">📦 Export Bookmark Group as ZIP Archive</h3>
+        </div>
+        <button class="btn-icon" id="btn-close-zip-export">✕</button>
+      </div>
+      <div class="modal-body zip-export-body">
+        <div class="zip-export-group-banner">
+          <span class="zip-banner-icon">📁</span>
+          <div>
+            <div class="zip-group-label" id="t-zip-target-group">Target Bookmark Group / المجموعة المستهدفة:</div>
+            <strong id="export-zip-group-name" class="zip-group-highlight">Default</strong>
+          </div>
+        </div>
+
+        <p class="zip-export-instructions" id="t-zip-instructions">
+          Select the items you want to package into the ZIP archive / حدد المحتويات التي ترغب بتصديرها داخل ملف الـ ZIP:
+        </p>
+
+        <div class="zip-export-checklist">
+          <label class="zip-check-item">
+            <input type="checkbox" id="chk-zip-pages" checked>
+            <div class="check-text">
+              <span class="check-title">🔖 Bookmarked Pages (صفحات الكتب المحفوظة)</span>
+              <span class="check-desc">All bookmarked classical pages exported as full Markdown documents (.md) with authentic text, volume/page references, and tokens.</span>
+            </div>
+          </label>
+
+          <label class="zip-check-item">
+            <input type="checkbox" id="chk-zip-notes" checked>
+            <div class="check-text">
+              <span class="check-title">📝 Personal Research Notes (الملاحظات والتحقيقات البحثية)</span>
+              <span class="check-desc">All personal research notes written in this group (.md and .txt).</span>
+            </div>
+          </label>
+
+          <label class="zip-check-item">
+            <input type="checkbox" id="chk-zip-photos" checked>
+            <div class="check-text">
+              <span class="check-title">🖼️ Photos, Manuscripts & PDFs (الصور والمخطوطات والملفات المرفوعة)</span>
+              <span class="check-desc">All uploaded scans, images, and original PDF files preserved in their native formats.</span>
+            </div>
+          </label>
+        </div>
+
+        <div class="zip-export-actions">
+          <button class="btn-secondary" id="btn-cancel-zip-export">Cancel / إلغاء</button>
+          <button class="btn-primary" id="btn-confirm-zip-export">
+            <span>📦</span>
+            <span id="t-btn-download-zip">Download ZIP Archive / تحميل الأرشيف (.zip)</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Drag and Drop Overlay -->
+  <div class="drag-drop-overlay" id="drag-drop-overlay" style="display: none;">
+    <div class="drag-drop-box">
+      <div class="drag-drop-icon">📄</div>
+      <h3 id="t-drag-title">Drop Markdown File (.md) to View</h3>
+      <p id="t-drag-desc">أفلت ملف الماركداون هنا لعرضه في هذه الصفحة</p>
+    </div>
+  </div>
+
+  <script src="cloud-adapter.js?v=1.1"></script>
+  <script src="app.js?v=6.5"></script>
+</body>
+</html>
