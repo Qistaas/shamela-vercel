@@ -2448,12 +2448,21 @@ async function loadBooks() {
     const res = await fetch(`/api/books?${params}`);
     const data = await res.json();
     dom.booksLoading.style.display = "none";
+    if (!res.ok || data.error) {
+      const msg = data.error || `HTTP ${res.status}`;
+      dom.bookList.innerHTML = `<li class="toc-empty" style="color:#dc2626;">${escapeHtml(msg)}</li>`;
+      dom.catalogPageInfo.textContent = `1 / 1`;
+      dom.btnPrevBooks.disabled = true;
+      dom.btnNextBooks.disabled = true;
+      showToast(`Catalog Error: ${msg}`, "error");
+      return;
+    }
 
     state.cachedBooks = data.books || [];
     state.catalogTotalPages = data.pages_count || 1;
-    dom.catalogPageInfo.textContent = `${data.page} / ${state.catalogTotalPages}`;
-    dom.btnPrevBooks.disabled = data.page <= 1;
-    dom.btnNextBooks.disabled = data.page >= state.catalogTotalPages;
+    dom.catalogPageInfo.textContent = `${data.page || 1} / ${state.catalogTotalPages}`;
+    dom.btnPrevBooks.disabled = (data.page || 1) <= 1;
+    dom.btnNextBooks.disabled = (data.page || 1) >= state.catalogTotalPages;
 
     renderBooksList();
   } catch (err) {
@@ -2530,6 +2539,18 @@ async function selectBook(bookId, targetVal = 1, isPageNum = false, targetPart =
   try {
     const res = await fetch(`/api/book/${bookId}/meta`);
     const data = await res.json();
+    if (!res.ok || data.error || !data.metadata) {
+      const msg = (data && data.error) || `HTTP ${res.status}`;
+      dom.emptyState.style.display = "none";
+      dom.pageContent.style.display = "block";
+      dom.activeBookTitle.textContent = `Book #${bookId}`;
+      dom.activeBookAuthor.textContent = "";
+      dom.pageBodyText.dir = "ltr";
+      dom.pageBodyText.innerHTML = `<div style="padding:20px;border:1px solid #fca5a5;background:#fef2f2;color:#991b1b;border-radius:10px;line-height:1.6;"><strong>Failed to load book #${escapeHtml(String(bookId))}</strong><br>${escapeHtml(msg)}<br><small style="color:#7f1d1d;">Tip: Open Settings (⚙️) and click <strong>Test HF Connection</strong> to verify Hugging Face token permissions.</small></div>`;
+      if (dom.pageFootnotesContainer) dom.pageFootnotesContainer.style.display = "none";
+      showToast(`Book Load Error: ${msg}`, "error");
+      return;
+    }
     state.activeBookMeta = data.metadata || {};
     state.totalPages = data.total_pages || 1;
     state.tocList = data.toc || [];
@@ -2543,8 +2564,9 @@ async function selectBook(bookId, targetVal = 1, isPageNum = false, targetPart =
       dom.activeBookAuthor.textContent = data.metadata.author || "";
     }
     
-    const isCat43 = data.folder.startsWith("43__") || (data.metadata.source === "database_7_abu_ubayd");
-    const isGolden = !isCat43 && (data.folder.startsWith("42__") || (bookId >= 200000 && bookId < 430000) || (data.metadata.source === "golden_shamela"));
+    const folderStr = data.folder || "";
+    const isCat43 = folderStr.startsWith("43__") || (data.metadata.source === "database_7_abu_ubayd");
+    const isGolden = !isCat43 && (folderStr.startsWith("42__") || (bookId >= 200000 && bookId < 430000) || (data.metadata.source === "golden_shamela"));
     dom.ocrBanner.style.display = isGolden ? "block" : "none";
     if (isGolden && !state.includeGolden) {
       state.includeGolden = true;
@@ -2567,6 +2589,11 @@ async function selectBook(bookId, targetVal = 1, isPageNum = false, targetPart =
     }
   } catch (err) {
     console.error("Failed to select book:", err);
+    dom.emptyState.style.display = "none";
+    dom.pageContent.style.display = "block";
+    dom.pageBodyText.dir = "ltr";
+    dom.pageBodyText.innerHTML = `<div style="padding:20px;border:1px solid #fca5a5;background:#fef2f2;color:#991b1b;border-radius:10px;"><strong>Network error loading book #${escapeHtml(String(bookId))}</strong><br>${escapeHtml(err.message || String(err))}</div>`;
+    showToast("Failed to load book metadata", "error");
   }
 }
 
@@ -2578,8 +2605,15 @@ async function loadPageBySeq(seq) {
   try {
     const res = await fetch(`/api/book/${state.activeBookId}/page?seq=${seq}`);
     const data = await res.json();
-    if (data.error) {
-      console.warn("Page error:", data.error);
+    if (!res.ok || data.error || !data.page) {
+      const msg = (data && data.error) || `HTTP ${res.status}`;
+      console.warn("Page error:", msg);
+      dom.emptyState.style.display = "none";
+      dom.pageContent.style.display = "block";
+      dom.pageBodyText.dir = "ltr";
+      dom.pageBodyText.innerHTML = `<div style="padding:20px;border:1px solid #fca5a5;background:#fef2f2;color:#991b1b;border-radius:10px;"><strong>Failed to load page ${seq}</strong><br>${escapeHtml(msg)}</div>`;
+      if (dom.pageFootnotesContainer) dom.pageFootnotesContainer.style.display = "none";
+      showToast(`Page Error: ${msg}`, "error");
       return;
     }
 
@@ -2764,6 +2798,10 @@ async function loadPageByPageNum(pageNum, part = null) {
     const partQuery = (part !== null && part !== undefined) ? `&part=${part}` : "";
     const res = await fetch(`/api/book/${state.activeBookId}/page?page=${pageNum}${partQuery}`);
     const data = await res.json();
+    if (!res.ok || data.error) {
+      showToast(`Page Error: ${(data && data.error) || ("HTTP " + res.status)}`, "error");
+      return;
+    }
     if (data.page && data.current_seq) {
       await loadPageBySeq(data.current_seq);
     }
@@ -4244,6 +4282,21 @@ function executeZipExport() {
     return;
   }
 
+  if (window.ShamelaCloudBackup && typeof window.ShamelaCloudBackup.exportGroupZip === "function") {
+    closeZipExportModal();
+    showToast(state.lang === "ar" ? "جاري تحضير وتحميل أرشيف الـ ZIP..." : "Preparing and downloading ZIP archive...", "info");
+    window.ShamelaCloudBackup.exportGroupZip(grp, incPages, incNotes, incPhotos)
+      .then((c) => {
+        showToast(state.lang === "ar"
+          ? `تم تحميل الأرشيف (${c.pages} صفحات، ${c.notes} ملاحظات، ${c.photos} صور)`
+          : `Downloaded ZIP (${c.pages} pages, ${c.notes} notes, ${c.photos} photos)`, "success");
+      })
+      .catch((err) => {
+        showToast("ZIP Export error: " + (err.message || err), "error");
+      });
+    return;
+  }
+
   const url = `/api/user/groups/export-zip?group=${encodeURIComponent(grp)}&pages=${incPages ? 1 : 0}&notes=${incNotes ? 1 : 0}&photos=${incPhotos ? 1 : 0}`;
 
   const a = document.createElement("a");
@@ -4367,6 +4420,11 @@ function exportWholeBookPdf() {
   }
   if (!state.activeBookId) {
     showToast(state.lang === "ar" ? "اختر كتاباً أولاً لتصديره" : "Please select a book first", "warning");
+    return;
+  }
+  if (window.ShamelaCloudBackup) {
+    showToast(state.lang === "ar" ? "في وضع السحابة: استخدم طباعة المتصفح → حفظ كـ PDF" : "Cloud Mode: opening print view — use Print → Save as PDF", "info");
+    window.open(`/api/export/book/print?bkid=${state.activeBookId}`, "_blank");
     return;
   }
   showToast(state.lang === "ar" ? "جاري تحويل وتجهيز ملف الـ PDF... يُرجى الانتظار" : "Generating PDF document... please wait", "info");

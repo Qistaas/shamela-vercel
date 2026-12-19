@@ -289,9 +289,45 @@ def hf_resolve_url(rel_path: str) -> str:
     return f"https://huggingface.co/buckets/{HF_BUCKET_ID}/resolve/{quoted}"
 
 
+MAX_BOOKS_CACHE_BYTES = 320 * 1024 * 1024  # 320 MB cap to stay safely inside Vercel's 500 MB /tmp
+
+
+def _enforce_cache_limit():
+    try:
+        entries = []
+        total = 0
+        for d in BOOKS_CACHE_DIR.iterdir():
+            if not d.is_dir():
+                continue
+            sz = sum(f.stat().st_size for f in d.rglob("*") if f.is_file())
+            mt = d.stat().st_mtime
+            total += sz
+            entries.append((mt, sz, d))
+        if total <= MAX_BOOKS_CACHE_BYTES:
+            return
+        entries.sort(key=lambda x: x[0])  # oldest first
+        for mt, sz, d in entries:
+            if total <= MAX_BOOKS_CACHE_BYTES * 0.7:
+                break
+            for f in d.rglob("*"):
+                if f.is_file():
+                    try:
+                        f.unlink()
+                    except Exception:
+                        pass
+            try:
+                d.rmdir()
+            except Exception:
+                pass
+            total -= sz
+    except Exception:
+        pass
+
+
 def fetch_hf_file(rel_path: str, local_target: Path, timeout: int = 35) -> Path:
     if local_target.is_file() and local_target.stat().st_size > 0:
         return local_target
+    _enforce_cache_limit()
     local_target.parent.mkdir(parents=True, exist_ok=True)
     url = hf_resolve_url(rel_path)
     headers = {"User-Agent": "ShamelaExtendedVercel/1.0"}
@@ -380,45 +416,76 @@ def is_authenticated(headers) -> bool:
 
 
 def get_translation_prompt(target_lang: str) -> str:
-    if target_lang == "ur":
+    lang = (target_lang or "en").lower().strip()
+    if lang == "ur":
         return (
-            "You are a senior classical Islamic scholar and translator. "
-            "Translate the following classical Arabic passage accurately into eloquent scholarly Urdu (اردو فصیح). "
-            "Preserve Quranic/Hadith references and classical terminology cleanly. Do not output raw HTML tags."
+            "You are an elite academic scholar and forensic translator of classical Islamic literature "
+            "(Turath, Hadith, Fiqh, Aqidah, Tafsir, and Rijal) into classical, highly eloquent scholarly Urdu (اردو فصیح). "
+            "Translate the provided classical Arabic text strictly into Urdu adhering to the following rules:\n"
+            "1. 100% Verbatim Fidelity: Preserve the exact structural meaning without summarizing, omitting, or extrapolating.\n"
+            "2. Narrator Formulas: Accurately translate classical Isnad formulas (حدثنا = 'ہم سے بیان کیا', أخبرنا = 'ہمیں خبر دی', عن = 'سے مروی ہے', قال = 'انھوں نے کہا').\n"
+            "3. Citation Integrity: Preserve all [book:page] citation tokens, volume numbers, and reference markers intact.\n"
+            "4. Technical Islamic Nomenclature: Retain precision for theological, legal, and Hadith terminology.\n"
+            "5. Direct Output: Output ONLY the translated Urdu text in clear paragraphs with bolded speakers/narrators. Do NOT wrap in markdown code blocks (```) and do NOT include greetings or notes."
         )
-    if target_lang == "hinglish":
+    if lang == "hi":
         return (
-            "Translate the following classical Arabic passage accurately into clear Hinglish (Roman Urdu/Hindi). "
-            "Preserve scholarly accuracy and avoid raw HTML tags."
+            "You are an elite academic scholar and forensic translator of classical Islamic literature "
+            "into formal, accurate Hindi (हिंदी). Translate the provided classical Arabic text strictly into Hindi adhering to:\n"
+            "1. 100% Verbatim Fidelity: Preserve exact structural meaning without summarizing or omitting sentences.\n"
+            "2. Narrator Formulas: Accurately translate Hadith Isnad formulas and technical terms.\n"
+            "3. Citation Integrity: Preserve all [book:page] citation tokens and volume numbers intact.\n"
+            "4. Direct Output: Output ONLY the translated Hindi text with bolded speakers/narrators. Do NOT wrap in markdown code blocks (```) and do not include greetings."
         )
-    if target_lang == "hi":
+    if lang == "hinglish":
         return (
-            "Translate the following classical Arabic passage accurately into clear scholarly Hindi (हिंदी). "
-            "Preserve scholarly accuracy and avoid raw HTML tags."
+            "You are an elite academic scholar and forensic translator of classical Islamic literature "
+            "into natural, clear Hinglish (eloquent formal Urdu/Hindi vocabulary written strictly in Roman/Latin English alphabet). "
+            "Translate the provided classical Arabic text strictly into Roman Hinglish adhering to:\n"
+            "1. 100% Verbatim Fidelity: Preserve exact structural meaning without summarizing or omitting sentences.\n"
+            "2. Technical Terms & Isnads: Accurately reflect Hadith narrators and legal terms in clean Roman script.\n"
+            "3. Citation Integrity: Preserve all [book:page] citation tokens intact.\n"
+            "4. Direct Output: Output ONLY the translated Roman Hinglish text with bolded speakers/narrators. Do NOT wrap in markdown code blocks (```) and do not include greetings."
         )
     return (
-        "You are a senior classical Islamic scholar and academic translator. "
-        "Translate the following classical Arabic passage accurately into crisp scholarly English. "
-        "Preserve scholarly precision, transliterate key technical terms in italics where appropriate, "
-        "and format headings cleanly with Markdown (never output raw HTML tags)."
+        "You are a master academic scholar and forensic translator of classical Islamic Arabic literature "
+        "(Turath, Hadith, Fiqh, Aqidah, Tafsir, and Rijal). Translate the provided classical Arabic text into "
+        "rigorous, publication-grade scholarly English. Adhere strictly to the following rules:\n"
+        "1. Verbatim Fidelity: Preserve the exact structural meaning without summarizing, omitting, or extrapolating.\n"
+        "2. Narrator Formulas: Accurately translate classical Isnad formulas (حدثنا / Haddathana = 'Narrated to us', "
+        "أخبرنا / Akhbarana = 'Informed us', عن / 'An = 'On the authority of', قال / Qala = 'He said').\n"
+        "3. Citation Integrity: Preserve all [book:page] citation tokens, volume numbers, and reference markers intact.\n"
+        "4. Technical Islamic Nomenclature: Retain precision for theological, legal, and Hadith terminology.\n"
+        "5. Direct Output: Output ONLY the translated text in clear Markdown paragraphs with bolded speakers/narrators. Do NOT wrap in markdown code blocks (```) and do NOT include greetings or notes."
     )
+
+
+def clean_markdown_output(raw_text: str) -> str:
+    if not raw_text:
+        return ""
+    cleaned = raw_text.strip()
+    cleaned = re.sub(r"^```(?:markdown)?\s*\n?", "", cleaned, flags=re.IGNORECASE)
+    cleaned = re.sub(r"\n?```\s*$", "", cleaned)
+    return cleaned.strip()
 
 
 def translate_gemini(text: str, api_key: str, model: str, target_lang: str) -> str:
     clean_key = api_key.strip()
     is_vertex_express = clean_key.startswith("AQ.")
     effective_model = (model or "gemini-3.1-flash-lite").strip()
+    if effective_model in ("gemini", "gemini-flash", "gemini-1.5-flash", "gemini-2.0-flash", "gemini-2.5-flash"):
+        effective_model = "gemini-3.1-flash-lite"
     models_to_try = [effective_model]
     for fb in ["gemini-3.1-flash-lite", "gemini-3.5-flash-lite", "gemini-2.5-flash-lite", "gemini-2.5-flash"]:
         if fb not in models_to_try:
             models_to_try.append(fb)
     sys_prompt = get_translation_prompt(target_lang)
     payload = {
-        "contents": [{"role": "user", "parts": [{"text": f"{sys_prompt}\n\n{text}"}]}],
+        "contents": [{"role": "user", "parts": [{"text": f"{sys_prompt}\n\n[CLASSICAL ARABIC PASSAGE TO TRANSLATE]:\n{text}"}]}],
         "generationConfig": {"temperature": 0.15, "maxOutputTokens": 4096},
     }
     body = json.dumps(payload).encode("utf-8")
-    headers = {"Content-Type": "application/json", "X-goog-api-key": clean_key}
+    headers = {"Content-Type": "application/json", "X-goog-api-key": clean_key, "User-Agent": "ShamelaExtendedVercel/1.0"}
     last_err = None
     for m in models_to_try:
         urls = (
@@ -432,13 +499,13 @@ def translate_gemini(text: str, api_key: str, model: str, target_lang: str) -> s
         for url in urls:
             try:
                 req = urllib.request.Request(url, data=body, headers=headers)
-                with urllib.request.urlopen(req, timeout=35) as resp:
+                with urllib.request.urlopen(req, timeout=40) as resp:
                     data = json.loads(resp.read().decode("utf-8"))
                     cands = data.get("candidates", [])
                     if cands:
                         parts = cands[0].get("content", {}).get("parts", [])
                         if parts:
-                            return parts[0].get("text", "").strip()
+                            return clean_markdown_output(parts[0].get("text", ""))
             except urllib.error.HTTPError as he:
                 try:
                     msg = json.loads(he.read().decode("utf-8")).get("error", {}).get("message", str(he))
@@ -460,12 +527,14 @@ def translate_gemini(text: str, api_key: str, model: str, target_lang: str) -> s
 def translate_groq(text: str, api_key: str, model: str, target_lang: str) -> str:
     clean_key = api_key.strip()
     effective_model = (model or "qwen/qwen3.8-27b").strip()
+    if effective_model in ("qwen-2.5-32b", "qwen2.5-32b", "qwen-2.5", "llama-3.3-70b-versatile"):
+        effective_model = "qwen/qwen3.8-27b"
     sys_prompt = get_translation_prompt(target_lang)
     payload = {
         "model": effective_model,
         "messages": [
             {"role": "system", "content": sys_prompt},
-            {"role": "user", "content": text},
+            {"role": "user", "content": f"[CLASSICAL ARABIC PASSAGE TO TRANSLATE]:\n{text}"},
         ],
         "temperature": 0.15,
         "max_tokens": 4096,
@@ -473,21 +542,40 @@ def translate_groq(text: str, api_key: str, model: str, target_lang: str) -> str
     req = urllib.request.Request(
         "https://api.groq.com/openai/v1/chat/completions",
         data=json.dumps(payload).encode("utf-8"),
-        headers={"Content-Type": "application/json", "Authorization": f"Bearer {clean_key}"},
+        headers={"Content-Type": "application/json", "Authorization": f"Bearer {clean_key}", "User-Agent": "ShamelaExtendedVercel/1.0"},
     )
-    with urllib.request.urlopen(req, timeout=35) as resp:
+    with urllib.request.urlopen(req, timeout=40) as resp:
         data = json.loads(resp.read().decode("utf-8"))
-        return data["choices"][0]["message"]["content"].strip()
+        return clean_markdown_output(data["choices"][0]["message"]["content"])
 
 
 def translate_google_unofficial(text: str, target_lang: str) -> str:
-    tl = {"en": "en", "ur": "ur", "hi": "hi", "hinglish": "hi"}.get(target_lang, "en")
-    q = urllib.parse.quote(text[:4500])
-    url = f"https://translate.googleapis.com/translate_a/single?client=gtx&sl=ar&tl={tl}&dt=t&q={q}"
-    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
-    with urllib.request.urlopen(req, timeout=20) as resp:
-        data = json.loads(resp.read().decode("utf-8"))
-        return "".join(seg[0] for seg in data[0] if seg and seg[0]).strip()
+    lang = (target_lang or "en").lower().strip()
+    tl = "ur" if lang == "ur" else ("hi" if lang in ("hi", "hinglish") else "en")
+    paragraphs = text.split("\n")
+    chunks, cur, cur_len = [], [], 0
+    for p in paragraphs:
+        ps = p.strip()
+        if not ps:
+            continue
+        if cur_len + len(ps) > 1400:
+            chunks.append("\n".join(cur))
+            cur, cur_len = [ps], len(ps)
+        else:
+            cur.append(ps)
+            cur_len += len(ps)
+    if cur:
+        chunks.append("\n".join(cur))
+    if not chunks:
+        chunks = [text[:1500]]
+    out_parts = []
+    for chunk in chunks:
+        url = f"https://translate.googleapis.com/translate_a/single?client=gtx&sl=ar&tl={tl}&dt=t&q=" + urllib.parse.quote(chunk)
+        req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/120.0.0.0"})
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+            out_parts.append("".join(seg[0] for seg in data[0] if seg and seg[0]))
+    return clean_markdown_output("\n\n".join(out_parts))
 
 
 class handler(BaseHTTPRequestHandler):
@@ -570,6 +658,14 @@ class handler(BaseHTTPRequestHandler):
                 return self.handle_book_search(path, query)
             if path == "/api/verify":
                 return self.handle_verify(query)
+            if path == "/api/hf-check":
+                return self.handle_hf_check()
+            if path == "/api/export/markdown":
+                return self.handle_export_page_md(query)
+            if path == "/api/export/book/markdown":
+                return self.handle_export_book_md(query)
+            if path == "/api/export/book/print":
+                return self.handle_export_book_print(query)
             if path == "/api/settings":
                 return self.send_json({
                     "cloud_mode": True,
@@ -794,6 +890,8 @@ class handler(BaseHTTPRequestHandler):
         meta["author_en"] = transliterate_text(meta["author"])
 
         pages_path = get_book_file(bkid, "pages.jsonl", optional=False)
+        if not pages_path or not pages_path.is_file():
+            return self.send_json({"error": f"pages.jsonl not found for book {bkid}"}, 404)
         page_id_to_num = {}
         page_count = 0
         if pages_path and pages_path.is_file():
@@ -915,16 +1013,18 @@ class handler(BaseHTTPRequestHandler):
         has_harakat = bool(re.search(r"[\u064B-\u065F\u0670\u0671]", search_q))
         norm_q = search_q if has_harakat else normalize_arabic(search_q)
         matches = []
+        cur_seq = 0
         with open(pages_path, "r", encoding="utf-8") as pf:
             for line in pf:
                 s = line.strip()
                 if not s:
                     continue
+                cur_seq += 1
                 obj = json.loads(s)
                 body = obj.get("body", "")
                 if (search_q in body) if has_harakat else (norm_q in normalize_arabic(body)):
                     matches.append({
-                        "sequence_num": obj.get("sequence_num"),
+                        "sequence_num": obj.get("sequence_num") or cur_seq,
                         "page_num": obj.get("page_num"),
                         "part": obj.get("part"),
                         "preview": body[:200],
@@ -998,4 +1098,135 @@ class handler(BaseHTTPRequestHandler):
             "original_arabic": text,
             "translated_english": translated,
         }
-        return self.send_json({"cached": False, "translation": record})
+        return self.send_json({"success": True, "cached": False, "translation": record})
+
+    def handle_hf_check(self):
+        target = HF_BUCKET_ID if HF_SOURCE_TYPE == "bucket" else HF_DATASET_ID
+        idx = load_book_index()
+        samples = {}
+        # Pick official (01__-40__), golden (42__), and cat43 (43__) dynamically from book_index
+        for key, label in [("1", "official"), ("200005", "golden"), ("430001", "cat43")]:
+            rel = idx.get(key)
+            if rel:
+                samples[label] = f"{rel}/book_metadata.json"
+        if "official" not in samples:
+            for k, v in idx.items():
+                if not v.startswith(("42__", "43__")):
+                    samples["official"] = f"{v}/book_metadata.json"
+                    break
+        if "golden" not in samples:
+            for k, v in idx.items():
+                if v.startswith("42__"):
+                    samples["golden"] = f"{v}/book_metadata.json"
+                    break
+        if "cat43" not in samples and ALLOW_CAT43:
+            for k, v in idx.items():
+                if v.startswith("43__"):
+                    samples["cat43"] = f"{v}/book_metadata.json"
+                    break
+
+        headers = {"User-Agent": "ShamelaExtendedVercel/1.0"}
+        if HF_TOKEN:
+            headers["Authorization"] = f"Bearer {HF_TOKEN}"
+
+        checks = {}
+        all_ok = True
+        for label, sample in samples.items():
+            url = hf_resolve_url(sample)
+            req = urllib.request.Request(url, headers=headers)
+            try:
+                with _HTTP_OPENER.open(req, timeout=15) as resp:
+                    data = resp.read(256)
+                    checks[label] = {"ok": True, "http_status": resp.status, "sample": sample, "bytes": len(data)}
+            except urllib.error.HTTPError as he:
+                all_ok = False
+                checks[label] = {"ok": False, "http_status": he.code, "sample": sample, "error": f"HTTP {he.code}"}
+            except Exception as ex:
+                all_ok = False
+                checks[label] = {"ok": False, "sample": sample, "error": str(ex)}
+
+        status_code = 200 if all_ok else 502
+        return self.send_json({
+            "ok": all_ok,
+            "source_type": HF_SOURCE_TYPE,
+            "target": target,
+            "has_hf_token": bool(HF_TOKEN),
+            "checks": checks,
+            "error": None if all_ok else f"One or more HF checks failed on {HF_SOURCE_TYPE}:{target}. Verify HF_TOKEN has Read access to this bucket/dataset.",
+        }, status_code)
+
+    def handle_export_page_md(self, query):
+        bkid = int(query.get("bkid", ["0"])[0] or "0")
+        seq = int(query.get("seq", ["1"])[0] or "1")
+        pages_path = get_book_file(bkid, "pages.jsonl", optional=False)
+        if not pages_path:
+            return self.send_json({"error": "Book not found"}, 404)
+        page_obj = None
+        cur_seq = 0
+        with open(pages_path, "r", encoding="utf-8") as pf:
+            for line in pf:
+                s = line.strip()
+                if not s:
+                    continue
+                cur_seq += 1
+                if cur_seq == seq:
+                    page_obj = json.loads(s)
+                    break
+        if not page_obj:
+            return self.send_json({"error": "Page not found"}, 404)
+        md = f"# Book {bkid} — Part {page_obj.get('part', 1)}, Page {page_obj.get('page_num', seq)}\n\n{page_obj.get('body', '')}\n"
+        if page_obj.get("footnotes"):
+            md += f"\n---\n**Footnotes:**\n{page_obj['footnotes']}\n"
+        raw = md.encode("utf-8")
+        self.send_response(200)
+        self.send_header("Content-Type", "text/markdown; charset=utf-8")
+        self.send_header("Content-Disposition", f'attachment; filename="book_{bkid}_p{page_obj.get("page_num", seq)}.md"')
+        self.send_header("Content-Length", str(len(raw)))
+        self.end_headers()
+        self.wfile.write(raw)
+
+    def handle_export_book_md(self, query):
+        bkid = int(query.get("bkid", ["0"])[0] or "0")
+        pages_path = get_book_file(bkid, "pages.jsonl", optional=False)
+        if not pages_path:
+            return self.send_json({"error": "Book not found"}, 404)
+        chunks = [f"# Book {bkid}\n"]
+        with open(pages_path, "r", encoding="utf-8") as pf:
+            for line in pf:
+                s = line.strip()
+                if not s:
+                    continue
+                obj = json.loads(s)
+                chunks.append(f"\n---\n### Part {obj.get('part', 1)} · Page {obj.get('page_num', '')}\n\n{obj.get('body', '')}\n")
+                if obj.get("footnotes"):
+                    chunks.append(f"\n> **Footnotes:** {obj['footnotes']}\n")
+        raw = "\n".join(chunks).encode("utf-8")
+        self.send_response(200)
+        self.send_header("Content-Type", "text/markdown; charset=utf-8")
+        self.send_header("Content-Disposition", f'attachment; filename="book_{bkid}_full.md"')
+        self.send_header("Content-Length", str(len(raw)))
+        self.end_headers()
+        self.wfile.write(raw)
+
+    def handle_export_book_print(self, query):
+        import html as _html
+        bkid = int(query.get("bkid", ["0"])[0] or "0")
+        pages_path = get_book_file(bkid, "pages.jsonl", optional=False)
+        if not pages_path:
+            return self.send_json({"error": "Book not found"}, 404)
+        parts = [f"<!doctype html><html dir='rtl' lang='ar'><head><meta charset='utf-8'><title>Book {bkid}</title><style>body{{font-family:Amiri,Georgia,serif;max-width:800px;margin:20px auto;line-height:2;font-size:18px}}.pg{{page-break-after:always;border-bottom:1px solid #ccc;padding-bottom:20px;margin-bottom:20px}}.hdr{{font-size:13px;color:#666;margin-bottom:8px}}</style></head><body>"]
+        with open(pages_path, "r", encoding="utf-8") as pf:
+            for line in pf:
+                s = line.strip()
+                if not s:
+                    continue
+                obj = json.loads(s)
+                body = _html.escape(obj.get("body", "")).replace("\n", "<br>")
+                parts.append(f"<div class='pg'><div class='hdr'>Part {obj.get('part',1)} — Page {obj.get('page_num','')}</div><div>{body}</div></div>")
+        parts.append("<script>window.print()</script></body></html>")
+        raw = "\n".join(parts).encode("utf-8")
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(raw)))
+        self.end_headers()
+        self.wfile.write(raw)

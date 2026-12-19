@@ -1,20 +1,26 @@
 /**
  * Cloud Adapter for Shamela Extended Viewer (Vercel deployment).
- * 1. Persists Bookmarks, Research Groups, Notes, Settings, and API Keys in localStorage.
+ * 1. Persists Bookmarks, Research Groups, Group Notes/Photos, Standalone Notes/Uploads,
+ *    Settings, and API Keys in browser localStorage.
  * 2. Persists Translated Pages in IndexedDB (large capacity, instant offline cache).
- * 3. Full pure-JS Export/Import Backup (.zip) — bookmarks, notes, settings, optional API keys, and cached translations.
- * 4. Injects saved API keys on /api/translate/page requests & handles optional VIEWER_ACCESS_PASS login gate.
+ * 3. Full pure-JS Export/Import Backup (.zip) — bookmarks, group notes, group photos,
+ *    standalone notes/uploads, settings, optional API keys, and cached translations.
+ * 4. Full single-group ZIP export (live page text + notes + binary photos).
+ * 5. Injects saved API keys on /api/translate/page requests & handles VIEWER_ACCESS_PASS login gate.
+ * 6. Adds "Test HF Connection" diagnostics inside Settings to verify HF bucket/token permissions.
  */
 (function () {
   const LS_BOOKMARKS = "shamela_cloud_bookmarks_v1";
   const LS_SETTINGS = "shamela_cloud_settings_v1";
+  const LS_NOTES = "shamela_cloud_notes_v1";
   const IDB_NAME = "shamela_cloud_cache_v1";
   const IDB_STORE_TRANS = "translations";
+  const DEFAULT_GROUP = "Default / عام";
 
   const DEFAULT_BOOKMARKS = {
-    groups: ["Default / عام"],
+    groups: [DEFAULT_GROUP],
     groups_data: {
-      "Default / عام": { created_at: new Date().toISOString().slice(0, 10), notes: [], photos: [] }
+      [DEFAULT_GROUP]: { created_at: new Date().toISOString().slice(0, 10), notes: [], photos: [] }
     },
     bookmarks: []
   };
@@ -22,7 +28,12 @@
   const DEFAULT_SETTINGS = {
     api_keys: [],
     preferences: { theme: "light", language: "en" },
-    quick_translate: { provider: "gemini", model: "gemini-3.1-flash-lite", lang: "en" }
+    default_translation: { provider: "gemini", model: "gemini-3.1-flash-lite", lang: "en" }
+  };
+
+  const DEFAULT_NOTES = {
+    notes: [],
+    uploads: []
   };
 
   // ---------- localStorage Helpers ----------
@@ -34,14 +45,112 @@
       return JSON.parse(JSON.stringify(fallback));
     }
   }
+
   function writeJson(key, val) {
-    try { localStorage.setItem(key, JSON.stringify(val)); } catch (_) {}
+    try {
+      localStorage.setItem(key, JSON.stringify(val));
+      return true;
+    } catch (err) {
+      console.error("localStorage write failed:", err);
+      return false;
+    }
   }
+
+  function readBookmarksNormalized() {
+    const bm = readJson(LS_BOOKMARKS, DEFAULT_BOOKMARKS);
+    if (!Array.isArray(bm.groups)) bm.groups = [DEFAULT_GROUP];
+    if (!bm.groups.includes(DEFAULT_GROUP)) bm.groups.unshift(DEFAULT_GROUP);
+    if (!bm.groups_data || typeof bm.groups_data !== "object") bm.groups_data = {};
+    for (const g of bm.groups) {
+      if (!bm.groups_data[g] || typeof bm.groups_data[g] !== "object") {
+        bm.groups_data[g] = { created_at: new Date().toISOString().slice(0, 10), notes: [], photos: [] };
+      } else {
+        if (!Array.isArray(bm.groups_data[g].notes)) bm.groups_data[g].notes = [];
+        if (!Array.isArray(bm.groups_data[g].photos)) bm.groups_data[g].photos = [];
+      }
+    }
+    if (!Array.isArray(bm.bookmarks)) bm.bookmarks = [];
+    return bm;
+  }
+
+  function readSettingsNormalized() {
+    const s = readJson(LS_SETTINGS, DEFAULT_SETTINGS);
+    if (!Array.isArray(s.api_keys)) s.api_keys = [];
+    if (!s.preferences || typeof s.preferences !== "object") {
+      s.preferences = { theme: "light", language: "en" };
+    }
+    if (!s.default_translation || typeof s.default_translation !== "object") {
+      s.default_translation = s.quick_translate
+        ? Object.assign({}, DEFAULT_SETTINGS.default_translation, s.quick_translate)
+        : Object.assign({}, DEFAULT_SETTINGS.default_translation);
+    }
+    return s;
+  }
+
+  function maskKey(k) {
+    const s = String(k || "");
+    if (!s) return "••••••••";
+    if (s.length <= 10) return "••••" + s.slice(-3);
+    return s.slice(0, 5) + "••••" + s.slice(-4);
+  }
+
+  function buildSettingsResponse(s) {
+    const safeKeys = (s.api_keys || []).map((k) => ({
+      id: k.id,
+      name: k.name || k.provider || "API Key",
+      provider: (k.provider || "gemini").toLowerCase(),
+      key_masked: maskKey(k.key)
+    }));
+    return {
+      ok: true,
+      success: true,
+      api_keys: s.api_keys || [],
+      api_keys_safe: safeKeys,
+      default_translation: s.default_translation,
+      quick_translate: s.default_translation,
+      preferences: s.preferences
+    };
+  }
+
+  function readNotesNormalized() {
+    const store = readJson(LS_NOTES, DEFAULT_NOTES);
+    if (!Array.isArray(store.notes)) store.notes = [];
+    if (!Array.isArray(store.uploads)) store.uploads = [];
+    return store;
+  }
+
   function jsonResp(obj, status = 200) {
     return new Response(JSON.stringify(obj), {
       status,
       headers: { "Content-Type": "application/json; charset=utf-8" }
     });
+  }
+
+  function parseBody(init) {
+    if (!init || !init.body) return {};
+    try { return JSON.parse(init.body); } catch (_) { return {}; }
+  }
+
+  function todayStamp() {
+    return new Date().toISOString().slice(0, 10);
+  }
+
+  function utf8ByteLength(str) {
+    try { return new TextEncoder().encode(String(str || "")).length; } catch (_) { return String(str || "").length; }
+  }
+
+  function dataUrlToBytes(dataUrl) {
+    try {
+      const str = String(dataUrl || "");
+      const idx = str.indexOf(",");
+      const b64 = idx >= 0 ? str.slice(idx + 1) : str;
+      const bin = atob(b64);
+      const out = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+      return out;
+    } catch (_) {
+      return new Uint8Array(0);
+    }
   }
 
   // ---------- IndexedDB Translation Cache ----------
@@ -94,13 +203,13 @@
   }
 
   async function idbPutTrans(record) {
-    if (!record) return;
+    if (!record || record.bkid === undefined || String(record.bkid) === "custom") return false;
     const lang = (record.target_lang || "en").toLowerCase();
     const primaryKey = makeTransKey(record.bkid, record.seq || record.page_num || 1, lang);
     const entry = Object.assign({}, record, { cache_key: primaryKey });
     transMemCache.set(primaryKey, entry);
     const db = await openIdb();
-    if (!db) return;
+    if (!db) return true;
     return new Promise((resolve) => {
       try {
         const tx = db.transaction(IDB_STORE_TRANS, "readwrite");
@@ -166,6 +275,7 @@
   }
 
   async function findCachedTrans(bkid, seq, pageNum, lang) {
+    if (!bkid || String(bkid) === "custom") return null;
     const l = (lang || "en").toLowerCase();
     if (seq) {
       const bySeq = await idbGetTrans(makeTransKey(bkid, seq, l));
@@ -200,7 +310,6 @@
   }
 
   function buildZipBlob(files) {
-    // files: Array<{ name: string, data: Uint8Array | string }>
     const enc = new TextEncoder();
     const localParts = [];
     const centralParts = [];
@@ -212,13 +321,12 @@
       const crc = crc32(dataBytes);
       const size = dataBytes.length;
 
-      // Local File Header (30 bytes + name + data)
       const lh = new Uint8Array(30 + nameBytes.length);
       const lv = new DataView(lh.buffer);
       lv.setUint32(0, 0x04034b50, true);
-      lv.setUint16(4, 20, true);        // version needed
-      lv.setUint16(6, 0x0800, true);    // UTF-8 flag
-      lv.setUint16(8, 0, true);         // method = STORE (0)
+      lv.setUint16(4, 20, true);
+      lv.setUint16(6, 0x0800, true);
+      lv.setUint16(8, 0, true);
       lv.setUint16(10, 0, true);
       lv.setUint16(12, 0, true);
       lv.setUint32(14, crc, true);
@@ -230,14 +338,13 @@
 
       localParts.push(lh, dataBytes);
 
-      // Central Directory Header (46 bytes + name)
       const ch = new Uint8Array(46 + nameBytes.length);
       const cv = new DataView(ch.buffer);
       cv.setUint32(0, 0x02014b50, true);
       cv.setUint16(4, 20, true);
       cv.setUint16(6, 20, true);
-      cv.setUint16(8, 0x0800, true);    // UTF-8 flag
-      cv.setUint16(10, 0, true);        // method = STORE (0)
+      cv.setUint16(8, 0x0800, true);
+      cv.setUint16(10, 0, true);
       cv.setUint16(12, 0, true);
       cv.setUint16(14, 0, true);
       cv.setUint32(16, crc, true);
@@ -272,12 +379,10 @@
   }
 
   async function readZipFile(arrayBuffer) {
-    // Supports STORE (0) and DEFLATE (8 via native DecompressionStream)
     const bytes = new Uint8Array(arrayBuffer);
     const view = new DataView(arrayBuffer);
     const dec = new TextDecoder("utf-8");
 
-    // Locate End of Central Directory (EOCD)
     let eocdPos = -1;
     const minPos = Math.max(0, bytes.length - 65557);
     for (let i = bytes.length - 22; i >= minPos; i--) {
@@ -344,10 +449,97 @@
     setTimeout(() => { a.remove(); URL.revokeObjectURL(url); }, 1000);
   }
 
+  // ---------- Single-Group ZIP Export (Pages + Notes + Binary Photos) ----------
+  async function exportGroupZip(grpName, incPages = true, incNotes = true, incPhotos = true) {
+    const grp = grpName || DEFAULT_GROUP;
+    const bm = readBookmarksNormalized();
+    const gdata = bm.groups_data[grp] || { notes: [], photos: [] };
+    const grpBms = (bm.bookmarks || []).filter((b) => b.group === grp);
+    const grpNotes = gdata.notes || [];
+    const grpPhotos = gdata.photos || [];
+
+    const files = [
+      {
+        name: "group_manifest.json",
+        data: JSON.stringify({
+          group: grp,
+          exported_at: new Date().toISOString(),
+          bookmarks_count: grpBms.length,
+          notes_count: grpNotes.length,
+          photos_count: grpPhotos.length
+        }, null, 2)
+      }
+    ];
+
+    if (incPages) {
+      for (let i = 0; i < grpBms.length; i++) {
+        const b = grpBms[i];
+        let bodyText = b.snippet || "";
+        let footnotes = "";
+        try {
+          const ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
+          const timer = ctrl ? setTimeout(() => ctrl.abort(), 5000) : null;
+          const r = await origFetch(`/api/book/${encodeURIComponent(b.bkid)}/page?seq=${encodeURIComponent(b.seq || 1)}`, ctrl ? { signal: ctrl.signal } : {});
+          if (timer) clearTimeout(timer);
+          if (r.ok) {
+            const d = await r.json();
+            if (d && d.page && d.page.body) {
+              bodyText = d.page.body;
+              footnotes = d.page.footnotes || "";
+            }
+          }
+        } catch (_) {}
+        const token = b.part ? `[${b.bkid}:${b.part}:${b.page_num || b.seq || 1}]` : `[${b.bkid}:${b.page_num || b.seq || 1}]`;
+        let md = `# ${b.title || b.book_name || ("Book " + b.bkid)}\n\n` +
+          `- **Book:** ${b.book_name || ""}${b.book_name_en ? " (" + b.book_name_en + ")" : ""}\n` +
+          `- **Citation Token:** \`${token}\`\n` +
+          `- **Volume / Part:** ${b.part || 1} · **Page:** ${b.page_num || b.seq || 1}\n` +
+          `- **Saved:** ${b.created_at || ""}\n`;
+        if (b.note) md += `- **Personal Note:** ${b.note}\n`;
+        md += `\n---\n\n${bodyText}\n`;
+        if (footnotes) md += `\n---\n**Footnotes:**\n${footnotes}\n`;
+        files.push({
+          name: `pages/${String(i + 1).padStart(2, "0")}_${safeFilename(b.book_name || b.bkid, 35)}_p${b.page_num || b.seq || 1}.md`,
+          data: md
+        });
+      }
+      files.push({ name: "bookmarks.json", data: JSON.stringify(grpBms, null, 2) });
+    }
+
+    if (incNotes) {
+      for (let i = 0; i < grpNotes.length; i++) {
+        const n = grpNotes[i];
+        const ext = n.type === "text" ? "txt" : "md";
+        files.push({
+          name: `notes/${String(i + 1).padStart(2, "0")}_${safeFilename(n.title || n.id || "note", 45)}.${ext}`,
+          data: n.content || ""
+        });
+      }
+    }
+
+    if (incPhotos) {
+      for (let i = 0; i < grpPhotos.length; i++) {
+        const ph = grpPhotos[i];
+        const bytes = dataUrlToBytes(ph.url || ph.file_data_base64 || "");
+        if (bytes.length > 0) {
+          files.push({
+            name: `photos/${String(i + 1).padStart(2, "0")}_${safeFilename(ph.filename || ph.title || "photo.png", 50)}`,
+            data: bytes
+          });
+        }
+      }
+    }
+
+    const blob = buildZipBlob(files);
+    triggerDownload(blob, `${safeFilename(grp, 40)}_Archive.zip`);
+    return { pages: incPages ? grpBms.length : 0, notes: incNotes ? grpNotes.length : 0, photos: incPhotos ? grpPhotos.length : 0 };
+  }
+
   // ---------- Full User Data Backup & Restore ----------
   async function exportAllUserDataZip(includeApiKeys = false) {
-    const bm = readJson(LS_BOOKMARKS, DEFAULT_BOOKMARKS);
-    const settings = readJson(LS_SETTINGS, DEFAULT_SETTINGS);
+    const bm = readBookmarksNormalized();
+    const settings = readSettingsNormalized();
+    const notesStore = readNotesNormalized();
     const exportSettings = JSON.parse(JSON.stringify(settings));
     if (!includeApiKeys) {
       exportSettings.api_keys = [];
@@ -355,15 +547,20 @@
     const translations = await idbGetAllTrans();
 
     const files = [];
+    const groupNotesCount = Object.values(bm.groups_data || {}).reduce((s, g) => s + ((g && g.notes) ? g.notes.length : 0), 0);
+    const groupPhotosCount = Object.values(bm.groups_data || {}).reduce((s, g) => s + ((g && g.photos) ? g.photos.length : 0), 0);
+
     const manifest = {
       format: "shamela_extended_cloud_backup",
-      version: 1,
+      version: 2,
       exported_at: new Date().toISOString(),
       include_api_keys: includeApiKeys,
       counts: {
         groups: (bm.groups || []).length,
         bookmarks: (bm.bookmarks || []).length,
-        notes: Object.values(bm.groups_data || {}).reduce((s, g) => s + ((g && g.notes) ? g.notes.length : 0), 0),
+        notes: groupNotesCount,
+        photos: groupPhotosCount,
+        standalone_notes: notesStore.notes.length + notesStore.uploads.length,
         translations: translations.length
       }
     };
@@ -371,15 +568,33 @@
     files.push({ name: "manifest.json", data: JSON.stringify(manifest, null, 2) });
     files.push({ name: "bookmarks.json", data: JSON.stringify(bm, null, 2) });
     files.push({ name: "settings.json", data: JSON.stringify(exportSettings, null, 2) });
+    files.push({ name: "standalone_notes.json", data: JSON.stringify(notesStore, null, 2) });
     files.push({ name: "translations_cache.json", data: JSON.stringify(translations, null, 2) });
 
-    // Human-readable Markdown copies of all research notes
+    // Human-readable Markdown copies of all group research notes + binary group photos
     for (const [grp, gdata] of Object.entries(bm.groups_data || {})) {
       const sGrp = safeFilename(grp, 40);
       for (const n of (gdata && gdata.notes) || []) {
         const ext = n.type === "text" ? "txt" : "md";
         const sTitle = safeFilename(n.title || n.id || "note", 50);
         files.push({ name: `notes/${sGrp}/${sTitle}.${ext}`, data: n.content || "" });
+      }
+      for (const ph of (gdata && gdata.photos) || []) {
+        const bytes = dataUrlToBytes(ph.url || ph.file_data_base64 || "");
+        if (bytes.length > 0) {
+          files.push({ name: `photos/${sGrp}/${safeFilename(ph.filename || ph.id || "photo.png", 50)}`, data: bytes });
+        }
+      }
+    }
+
+    // Human-readable copies of standalone notes & uploads
+    for (const n of notesStore.notes) {
+      files.push({ name: `standalone_notes/${safeFilename(n.name, 60)}`, data: n.content || "" });
+    }
+    for (const u of notesStore.uploads) {
+      const bytes = dataUrlToBytes(u.url || "");
+      if (bytes.length > 0) {
+        files.push({ name: `standalone_uploads/${safeFilename(u.name, 60)}`, data: bytes });
       }
     }
 
@@ -395,8 +610,7 @@
     }
 
     const zipBlob = buildZipBlob(files);
-    const stamp = new Date().toISOString().slice(0, 10);
-    triggerDownload(zipBlob, `shamela_user_backup_${stamp}.zip`);
+    triggerDownload(zipBlob, `shamela_user_backup_${todayStamp()}.zip`);
     return manifest.counts;
   }
 
@@ -405,21 +619,23 @@
     const entries = await readZipFile(buf);
     const dec = new TextDecoder("utf-8");
 
-    const stats = { groups: 0, bookmarks: 0, notes: 0, translations: 0 };
+    const stats = { groups: 0, bookmarks: 0, notes: 0, photos: 0, standalone_notes: 0, translations: 0 };
 
-    // 1. bookmarks.json
+    // 1. bookmarks.json (groups, bookmarks, group notes, group photos)
     if (entries["bookmarks.json"]) {
       const incoming = JSON.parse(dec.decode(entries["bookmarks.json"]));
-      let target = mode === "replace" ? JSON.parse(JSON.stringify(DEFAULT_BOOKMARKS)) : readJson(LS_BOOKMARKS, DEFAULT_BOOKMARKS);
+      let target = mode === "replace" ? JSON.parse(JSON.stringify(DEFAULT_BOOKMARKS)) : readBookmarksNormalized();
       if (mode === "replace") {
         target = {
-          groups: Array.isArray(incoming.groups) ? incoming.groups : ["Default / عام"],
+          groups: Array.isArray(incoming.groups) && incoming.groups.length ? incoming.groups : [DEFAULT_GROUP],
           groups_data: incoming.groups_data || {},
           bookmarks: Array.isArray(incoming.bookmarks) ? incoming.bookmarks : []
         };
+        if (!target.groups.includes(DEFAULT_GROUP)) target.groups.unshift(DEFAULT_GROUP);
         stats.groups = target.groups.length;
         stats.bookmarks = target.bookmarks.length;
         stats.notes = Object.values(target.groups_data).reduce((s, g) => s + ((g && g.notes) ? g.notes.length : 0), 0);
+        stats.photos = Object.values(target.groups_data).reduce((s, g) => s + ((g && g.photos) ? g.photos.length : 0), 0);
       } else {
         for (const g of incoming.groups || []) {
           if (!target.groups.includes(g)) {
@@ -438,18 +654,29 @@
         }
         for (const [grp, gdata] of Object.entries(incoming.groups_data || {})) {
           if (!target.groups_data[grp]) {
-            target.groups_data[grp] = { created_at: (gdata && gdata.created_at) || new Date().toISOString().slice(0, 10), notes: [], photos: [] };
+            target.groups_data[grp] = { created_at: (gdata && gdata.created_at) || todayStamp(), notes: [], photos: [] };
           }
           const curNotes = target.groups_data[grp].notes || [];
-          const existingIds = new Set(curNotes.map((n) => n.id));
+          const existingNoteIds = new Set(curNotes.map((n) => n.id));
           for (const n of (gdata && gdata.notes) || []) {
-            if (!existingIds.has(n.id)) {
+            if (!existingNoteIds.has(n.id)) {
               curNotes.push(n);
-              existingIds.add(n.id);
+              existingNoteIds.add(n.id);
               stats.notes++;
             }
           }
           target.groups_data[grp].notes = curNotes;
+
+          const curPhotos = target.groups_data[grp].photos || [];
+          const existingPhotoIds = new Set(curPhotos.map((p) => p.id));
+          for (const p of (gdata && gdata.photos) || []) {
+            if (!existingPhotoIds.has(p.id)) {
+              curPhotos.push(p);
+              existingPhotoIds.add(p.id);
+              stats.photos++;
+            }
+          }
+          target.groups_data[grp].photos = curPhotos;
         }
       }
       writeJson(LS_BOOKMARKS, target);
@@ -458,9 +685,13 @@
     // 2. settings.json
     if (entries["settings.json"]) {
       const incomingS = JSON.parse(dec.decode(entries["settings.json"]));
-      const curS = mode === "replace" ? JSON.parse(JSON.stringify(DEFAULT_SETTINGS)) : readJson(LS_SETTINGS, DEFAULT_SETTINGS);
+      const curS = mode === "replace" ? JSON.parse(JSON.stringify(DEFAULT_SETTINGS)) : readSettingsNormalized();
       if (incomingS.preferences) curS.preferences = Object.assign({}, curS.preferences, incomingS.preferences);
-      if (incomingS.quick_translate) curS.quick_translate = Object.assign({}, curS.quick_translate, incomingS.quick_translate);
+      if (incomingS.default_translation) {
+        curS.default_translation = Object.assign({}, curS.default_translation, incomingS.default_translation);
+      } else if (incomingS.quick_translate) {
+        curS.default_translation = Object.assign({}, curS.default_translation, incomingS.quick_translate);
+      }
       if (Array.isArray(incomingS.api_keys) && incomingS.api_keys.length > 0) {
         if (mode === "replace") {
           curS.api_keys = incomingS.api_keys;
@@ -477,7 +708,30 @@
       writeJson(LS_SETTINGS, curS);
     }
 
-    // 3. translations_cache.json
+    // 3. standalone_notes.json
+    if (entries["standalone_notes.json"]) {
+      const incomingN = JSON.parse(dec.decode(entries["standalone_notes.json"]));
+      const targetN = mode === "replace" ? { notes: [], uploads: [] } : readNotesNormalized();
+      const noteNames = new Set(targetN.notes.map((n) => n.name));
+      for (const n of incomingN.notes || []) {
+        if (n && n.name && !noteNames.has(n.name)) {
+          targetN.notes.push(n);
+          noteNames.add(n.name);
+          stats.standalone_notes++;
+        }
+      }
+      const uploadNames = new Set(targetN.uploads.map((u) => u.name));
+      for (const u of incomingN.uploads || []) {
+        if (u && u.name && !uploadNames.has(u.name)) {
+          targetN.uploads.push(u);
+          uploadNames.add(u.name);
+          stats.standalone_notes++;
+        }
+      }
+      writeJson(LS_NOTES, targetN);
+    }
+
+    // 4. translations_cache.json
     if (entries["translations_cache.json"]) {
       const incomingT = JSON.parse(dec.decode(entries["translations_cache.json"]));
       if (mode === "replace") {
@@ -494,14 +748,16 @@
     return stats;
   }
 
-  // ---------- Inject Backup/Restore UI inside Settings Modal ----------
+  // ---------- Inject Backup/Restore + HF Connection Check UI inside Settings Modal ----------
   async function refreshBackupStats() {
     const el = document.getElementById("cloud-backup-stats");
     if (!el) return;
-    const bm = readJson(LS_BOOKMARKS, DEFAULT_BOOKMARKS);
+    const bm = readBookmarksNormalized();
+    const notesStore = readNotesNormalized();
     const notesCount = Object.values(bm.groups_data || {}).reduce((s, g) => s + ((g && g.notes) ? g.notes.length : 0), 0);
+    const photosCount = Object.values(bm.groups_data || {}).reduce((s, g) => s + ((g && g.photos) ? g.photos.length : 0), 0);
     const trans = await idbGetAllTrans();
-    el.textContent = `${(bm.groups || []).length} Groups · ${(bm.bookmarks || []).length} Bookmarks · ${notesCount} Notes · ${trans.length} Cached Translations`;
+    el.textContent = `${bm.groups.length} Groups · ${bm.bookmarks.length} Bookmarks · ${notesCount} Notes · ${photosCount} Photos · ${notesStore.notes.length + notesStore.uploads.length} Studio Files · ${trans.length} Cached Translations`;
   }
 
   function injectBackupPanelInSettings() {
@@ -513,7 +769,7 @@
     section.id = "cloud-backup-section";
     section.style.cssText = "margin-top:16px;padding:14px;border:1px solid var(--border-color,#cbd5e1);border-radius:10px;background:var(--bg-main,#f8fafc);";
     section.innerHTML = `
-      <div style="font-weight:700;font-size:0.95rem;margin-bottom:4px;">Backup &amp; Restore User Data (.ZIP)</div>
+      <div style="font-weight:700;font-size:0.95rem;margin-bottom:4px;">Cloud Backup, Restore &amp; Diagnostics</div>
       <div id="cloud-backup-stats" style="font-size:0.82rem;color:var(--text-muted,#64748b);margin-bottom:10px;">Loading cache counts...</div>
       <label style="display:flex;align-items:center;gap:6px;font-size:0.82rem;margin-bottom:10px;cursor:pointer;">
         <input type="checkbox" id="cloud-export-include-keys"> Include saved API keys in exported ZIP
@@ -527,8 +783,9 @@
         <button type="button" class="btn-secondary btn-sm" id="cloud-btn-import-zip">Import Backup (.zip)</button>
         <input type="file" id="cloud-input-import-zip" accept=".zip" style="display:none;">
         <button type="button" class="btn-secondary btn-sm" id="cloud-btn-clear-trans">Clear Translation Cache</button>
+        <button type="button" class="btn-secondary btn-sm" id="cloud-btn-hf-check">Test HF Connection</button>
       </div>
-      <div id="cloud-backup-msg" style="font-size:0.82rem;margin-top:8px;color:#0f766e;"></div>
+      <div id="cloud-backup-msg" style="font-size:0.82rem;margin-top:8px;color:#0f766e;white-space:pre-wrap;"></div>
     `;
     modalBody.appendChild(section);
 
@@ -538,7 +795,7 @@
         const incKeys = document.getElementById("cloud-export-include-keys").checked;
         const counts = await exportAllUserDataZip(incKeys);
         msgEl.style.color = "#0f766e";
-        msgEl.textContent = `Exported ZIP: ${counts.groups} groups, ${counts.bookmarks} bookmarks, ${counts.notes} notes, ${counts.translations} translations.`;
+        msgEl.textContent = `Exported ZIP: ${counts.groups} groups, ${counts.bookmarks} bookmarks, ${counts.notes} notes, ${counts.photos} photos, ${counts.standalone_notes} studio files, ${counts.translations} translations.`;
       } catch (err) {
         msgEl.style.color = "#dc2626";
         msgEl.textContent = "Export error: " + err.message;
@@ -554,7 +811,7 @@
         const mode = document.getElementById("cloud-import-mode").value;
         const stats = await importAllUserDataZip(f, mode);
         msgEl.style.color = "#0f766e";
-        msgEl.textContent = `Imported (${mode}): ${stats.groups} groups, ${stats.bookmarks} bookmarks, ${stats.notes} notes, ${stats.translations} translations. Reloading...`;
+        msgEl.textContent = `Imported (${mode}): ${stats.groups} groups, ${stats.bookmarks} bookmarks, ${stats.notes} notes, ${stats.photos} photos, ${stats.standalone_notes} studio files, ${stats.translations} translations. Reloading...`;
         await refreshBackupStats();
         setTimeout(() => window.location.reload(), 900);
       } catch (err) {
@@ -570,6 +827,27 @@
       await refreshBackupStats();
       msgEl.style.color = "#0f766e";
       msgEl.textContent = "Translation cache cleared.";
+    });
+
+    document.getElementById("cloud-btn-hf-check").addEventListener("click", async () => {
+      msgEl.style.color = "#475569";
+      msgEl.textContent = "Testing Hugging Face connection for Official, Golden & Category 43...";
+      try {
+        const r = await origFetch("/api/hf-check");
+        const d = await r.json();
+        const lines = [`Target: ${d.source_type || "?"}:${d.target || "?"} (has_hf_token=${d.has_hf_token})`];
+        if (d.checks) {
+          for (const [label, res] of Object.entries(d.checks)) {
+            lines.push(`• ${label}: ${res.ok ? "OK (HTTP " + res.http_status + ")" : "FAIL (" + (res.error || ("HTTP " + res.http_status)) + ")"}`);
+          }
+        }
+        if (d.error) lines.push(`Note: ${d.error}`);
+        msgEl.style.color = d.ok ? "#0f766e" : "#dc2626";
+        msgEl.textContent = lines.join("\n");
+      } catch (err) {
+        msgEl.style.color = "#dc2626";
+        msgEl.textContent = "HF check failed: " + err.message;
+      }
     });
 
     refreshBackupStats();
@@ -651,31 +929,34 @@
       const seq = parsed.searchParams.get("seq") || parsed.searchParams.get("page") || "1";
       const lang = parsed.searchParams.get("target_lang") || parsed.searchParams.get("lang") || "en";
       await idbDeleteTrans(bkid, seq, lang);
-      return jsonResp({ ok: true });
+      return jsonResp({ ok: true, success: true });
     }
 
     // 3. Cached + Live Translation Execution
     if (path === "/api/translate/page" && method === "POST" && init.body) {
-      let body = {};
-      try { body = JSON.parse(init.body); } catch (_) {}
+      const body = parseBody(init);
       const lang = (body.target_lang || "en").toLowerCase();
+      const isRealBook = body.bkid !== undefined && body.bkid !== null && String(body.bkid) !== "" && String(body.bkid) !== "custom";
 
-      if (!body.force && body.bkid) {
+      if (!body.force && isRealBook) {
         const cached = await findCachedTrans(body.bkid, body.seq, body.page_num, lang);
         if (cached) {
-          return jsonResp({ cached: true, translation: cached });
+          return jsonResp({ ok: true, success: true, cached: true, translation: cached });
         }
-        // Cache-only probe (app.js sends no text when just checking)
+        // Cache-only probe (app.js sends no text when opening modal)
         if (!body.text) {
-          return jsonResp({ cached: false, translation: null });
+          return jsonResp({ ok: true, success: false, cached: false, translation: null });
         }
+      } else if (!body.text) {
+        return jsonResp({ ok: true, success: false, cached: false, translation: null });
       }
 
       // Inject saved API key from browser settings
-      if (!body.api_key && (body.provider === "gemini" || body.provider === "groq")) {
-        const settings = readJson(LS_SETTINGS, DEFAULT_SETTINGS);
+      const prov = String(body.provider || "").trim().toLowerCase();
+      if (!body.api_key && (prov === "gemini" || prov === "groq")) {
+        const settings = readSettingsNormalized();
         const match = (settings.api_keys || []).find(
-          (k) => (k.provider || "").toLowerCase() === body.provider.toLowerCase()
+          (k) => String(k.provider || "").trim().toLowerCase() === prov
         );
         if (match && match.key) {
           body.api_key = match.key;
@@ -687,196 +968,409 @@
         try {
           const data = await resp.clone().json();
           if (data && data.translation && data.translation.translated_english) {
-            await idbPutTrans(data.translation);
-            refreshBackupStats();
+            if (body.book_title && !data.translation.book_title) {
+              data.translation.book_title = body.book_title;
+            }
+            if (isRealBook) {
+              await idbPutTrans(data.translation);
+              refreshBackupStats();
+            }
           }
         } catch (_) {}
       }
       return resp;
     }
 
-    // 4. Single-Group ZIP export
-    if (path === "/api/user/groups/export-zip" && method === "POST") {
+    // 4. Single-Group ZIP export (in case invoked via fetch)
+    if (path === "/api/user/groups/export-zip") {
       try {
-        const body = JSON.parse(init.body || "{}");
-        const grp = body.group || "Default / عام";
-        const bm = readJson(LS_BOOKMARKS, DEFAULT_BOOKMARKS);
-        const grpBms = (bm.bookmarks || []).filter((b) => b.group === grp);
-        const grpNotes = (bm.groups_data[grp] && bm.groups_data[grp].notes) || [];
-        const files = [
-          { name: "bookmarks.json", data: JSON.stringify({ group: grp, bookmarks: grpBms, notes: grpNotes }, null, 2) }
-        ];
-        for (const n of grpNotes) {
-          const ext = n.type === "text" ? "txt" : "md";
-          files.push({ name: `notes/${safeFilename(n.title || n.id)}.${ext}`, data: n.content || "" });
-        }
-        const blob = buildZipBlob(files);
-        triggerDownload(blob, `${safeFilename(grp, 40)}_export.zip`);
-        return jsonResp({ ok: true });
+        const body = method === "POST" ? parseBody(init) : {};
+        const grp = body.group || parsed.searchParams.get("group") || DEFAULT_GROUP;
+        const incPages = parsed.searchParams.get("pages") !== "0";
+        const incNotes = parsed.searchParams.get("notes") !== "0";
+        const incPhotos = parsed.searchParams.get("photos") !== "0";
+        const counts = await exportGroupZip(grp, incPages, incNotes, incPhotos);
+        return jsonResp({ ok: true, success: true, counts });
       } catch (err) {
-        return jsonResp({ error: err.message }, 500);
+        return jsonResp({ ok: false, success: false, error: err.message }, 500);
       }
     }
 
-    // 5. Local User Storage APIs -> localStorage
+    // 5. Cloud-mode graceful no-ops for desktop-only endpoints
+    if (path === "/api/settings/network" || path === "/api/settings/path") {
+      return jsonResp({ ok: true, success: true, cloud_mode: true, message: "Managed via Vercel environment variables in cloud mode." });
+    }
+    if (path === "/api/markdown/file") {
+      return jsonResp({ error: "Direct local disk Markdown paths are unavailable in cloud mode. Drag & drop the .md file or use Research Notes Studio." }, 404);
+    }
+
+    // 6. User Info & Folder Init
     if (path === "/api/user/info" || path === "/api/user/folder/init") {
-      const bm = readJson(LS_BOOKMARKS, DEFAULT_BOOKMARKS);
+      const bm = readBookmarksNormalized();
       const trans = await idbGetAllTrans();
+      const notesCount = Object.values(bm.groups_data || {}).reduce((s, g) => s + ((g && g.notes) ? g.notes.length : 0), 0);
       return jsonResp({
         ok: true,
+        success: true,
+        exists: true,
         user_folder: "Browser Local Storage + IndexedDB Cache (Cloud Mode)",
-        notes_count: Object.values(bm.groups_data || {}).reduce((s, g) => s + ((g && g.notes) ? g.notes.length : 0), 0),
-        bookmarks_count: (bm.bookmarks || []).length,
+        total_bookmarks: bm.bookmarks.length,
+        total_exports_md: 0,
+        total_exports_pdf: 0,
+        notes_count: notesCount,
+        bookmarks_count: bm.bookmarks.length,
         translations_cached: trans.length
       });
     }
 
+    // 7. API Keys CRUD
     if (path === "/api/user/api-keys") {
-      const settings = readJson(LS_SETTINGS, DEFAULT_SETTINGS);
-      if (method === "GET") return jsonResp({ api_keys: settings.api_keys || [] });
+      const settings = readSettingsNormalized();
+      if (method === "GET") {
+        return jsonResp(buildSettingsResponse(settings));
+      }
       if (method === "POST") {
-        const body = JSON.parse(init.body || "{}");
-        const list = settings.api_keys || [];
-        const id = "key_" + Date.now();
-        list.push({ id, name: body.name || body.provider, provider: body.provider || "gemini", key: (body.key || "").trim() });
-        settings.api_keys = list;
-        writeJson(LS_SETTINGS, settings);
-        return jsonResp({ ok: true, id, api_keys: list });
+        const body = parseBody(init);
+        const keyVal = String(body.key || "").trim();
+        if (!keyVal) return jsonResp({ ok: false, success: false, error: "API key cannot be empty" }, 400);
+        const prov = String(body.provider || "gemini").trim().toLowerCase();
+        const id = "key_" + Date.now() + "_" + Math.floor(Math.random() * 1000);
+        settings.api_keys.push({
+          id,
+          name: (body.name || prov.toUpperCase() + " Key").trim(),
+          provider: prov,
+          key: keyVal
+        });
+        if (!writeJson(LS_SETTINGS, settings)) {
+          return jsonResp({ ok: false, success: false, error: "Browser storage limit reached." }, 507);
+        }
+        return jsonResp(Object.assign(buildSettingsResponse(settings), { id }));
       }
       if (method === "DELETE") {
         const id = parsed.searchParams.get("id");
-        settings.api_keys = (settings.api_keys || []).filter((k) => k.id !== id);
+        settings.api_keys = settings.api_keys.filter((k) => String(k.id) !== String(id));
         writeJson(LS_SETTINGS, settings);
-        return jsonResp({ ok: true, api_keys: settings.api_keys });
+        return jsonResp(buildSettingsResponse(settings));
       }
     }
 
+    // 8. User Settings (default_translation + preferences + safe keys)
     if (path === "/api/user/settings") {
-      const settings = readJson(LS_SETTINGS, DEFAULT_SETTINGS);
-      if (method === "GET") return jsonResp(settings);
+      const settings = readSettingsNormalized();
+      if (method === "GET") return jsonResp(buildSettingsResponse(settings));
       if (method === "POST") {
-        const body = JSON.parse(init.body || "{}");
-        Object.assign(settings, body);
+        const body = parseBody(init);
+        if (body.default_translation && typeof body.default_translation === "object") {
+          settings.default_translation = Object.assign({}, settings.default_translation, body.default_translation);
+          settings.quick_translate = settings.default_translation;
+        }
+        if (body.quick_translate && typeof body.quick_translate === "object") {
+          settings.default_translation = Object.assign({}, settings.default_translation, body.quick_translate);
+          settings.quick_translate = settings.default_translation;
+        }
+        if (body.preferences && typeof body.preferences === "object") {
+          settings.preferences = Object.assign({}, settings.preferences, body.preferences);
+        }
         writeJson(LS_SETTINGS, settings);
-        return jsonResp({ ok: true, settings });
+        return jsonResp(buildSettingsResponse(settings));
       }
     }
 
+    // 9. Bookmarks CRUD (GET / POST / PUT rename / DELETE)
     if (path === "/api/user/bookmarks") {
-      const bm = readJson(LS_BOOKMARKS, DEFAULT_BOOKMARKS);
+      const bm = readBookmarksNormalized();
       if (method === "GET") return jsonResp(bm);
       if (method === "POST") {
-        const body = JSON.parse(init.body || "{}");
-        const grp = body.group || "Default / عام";
+        const body = parseBody(init);
+        const grp = (body.group || DEFAULT_GROUP).trim() || DEFAULT_GROUP;
         if (!bm.groups.includes(grp)) {
           bm.groups.push(grp);
-          bm.groups_data[grp] = { created_at: new Date().toISOString().slice(0, 10), notes: [], photos: [] };
+          bm.groups_data[grp] = { created_at: todayStamp(), notes: [], photos: [] };
         }
-        const entry = Object.assign({ id: "bm_" + Date.now(), created_at: new Date().toISOString().slice(0, 10) }, body, { group: grp });
+        const entry = Object.assign(
+          { id: "bm_" + Date.now() + "_" + Math.floor(Math.random() * 1000), created_at: todayStamp() },
+          body,
+          { group: grp }
+        );
         bm.bookmarks.push(entry);
-        writeJson(LS_BOOKMARKS, bm);
+        if (!writeJson(LS_BOOKMARKS, bm)) {
+          return jsonResp({ ok: false, success: false, error: "Browser storage limit reached." }, 507);
+        }
         refreshBackupStats();
-        return jsonResp({ ok: true, bookmark: entry, bookmarks: bm });
+        return jsonResp({ ok: true, success: true, bookmark: entry, bookmarks: bm });
+      }
+      if (method === "PUT") {
+        const body = parseBody(init);
+        const target = bm.bookmarks.find((b) => String(b.id) === String(body.id));
+        if (!target) return jsonResp({ ok: false, success: false, error: "Bookmark not found" }, 404);
+        if (body.title !== undefined) target.title = String(body.title).trim() || target.title;
+        if (body.note !== undefined) target.note = String(body.note);
+        writeJson(LS_BOOKMARKS, bm);
+        return jsonResp({ ok: true, success: true, bookmark: target, bookmarks: bm });
       }
       if (method === "DELETE") {
         const id = parsed.searchParams.get("id");
-        bm.bookmarks = (bm.bookmarks || []).filter((b) => String(b.id) !== String(id));
+        bm.bookmarks = bm.bookmarks.filter((b) => String(b.id) !== String(id));
         writeJson(LS_BOOKMARKS, bm);
         refreshBackupStats();
-        return jsonResp({ ok: true, bookmarks: bm });
+        return jsonResp({ ok: true, success: true, bookmarks: bm });
       }
     }
 
+    // 10. Bookmark Groups CRUD
     if (path === "/api/user/groups") {
-      const bm = readJson(LS_BOOKMARKS, DEFAULT_BOOKMARKS);
+      const bm = readBookmarksNormalized();
       if (method === "POST") {
-        const body = JSON.parse(init.body || "{}");
-        const name = (body.name || "").trim();
-        if (name && !bm.groups.includes(name)) {
+        const body = parseBody(init);
+        const name = String(body.name || "").trim();
+        if (!name) return jsonResp({ ok: false, success: false, error: "Group name cannot be empty" }, 400);
+        if (!bm.groups.includes(name)) {
           bm.groups.push(name);
-          bm.groups_data[name] = { created_at: new Date().toISOString().slice(0, 10), notes: [], photos: [] };
+          bm.groups_data[name] = { created_at: todayStamp(), notes: [], photos: [] };
           writeJson(LS_BOOKMARKS, bm);
         }
         refreshBackupStats();
-        return jsonResp({ ok: true, groups: bm.groups, groups_data: bm.groups_data });
+        return jsonResp({ ok: true, success: true, groups: bm.groups, groups_data: bm.groups_data });
       }
       if (method === "DELETE") {
-        const name = parsed.searchParams.get("name");
-        bm.groups = (bm.groups || []).filter((g) => g !== name);
-        delete bm.groups_data[name];
-        bm.bookmarks = (bm.bookmarks || []).filter((b) => b.group !== name);
+        const grp = parsed.searchParams.get("group") || parsed.searchParams.get("name") || "";
+        if (!grp || grp === DEFAULT_GROUP) {
+          return jsonResp({ ok: false, success: false, error: "Cannot delete default group" }, 400);
+        }
+        bm.groups = bm.groups.filter((g) => g !== grp);
+        if (!bm.groups.includes(DEFAULT_GROUP)) bm.groups.unshift(DEFAULT_GROUP);
+        delete bm.groups_data[grp];
+        // Safely migrate bookmarks to Default group (matching local server.py behavior)
+        bm.bookmarks.forEach((b) => { if (b.group === grp) b.group = DEFAULT_GROUP; });
         writeJson(LS_BOOKMARKS, bm);
         refreshBackupStats();
-        return jsonResp({ ok: true, groups: bm.groups });
+        return jsonResp({ ok: true, success: true, groups: bm.groups });
       }
     }
 
     if (path === "/api/user/groups/reorder" && method === "POST") {
-      const bm = readJson(LS_BOOKMARKS, DEFAULT_BOOKMARKS);
-      const body = JSON.parse(init.body || "{}");
+      const bm = readBookmarksNormalized();
+      const body = parseBody(init);
       if (Array.isArray(body.groups)) {
-        bm.groups = body.groups.filter((g) => bm.groups.includes(g));
+        const next = body.groups.filter((g) => bm.groups.includes(g));
+        for (const g of bm.groups) {
+          if (!next.includes(g)) next.push(g);
+        }
+        bm.groups = next;
         writeJson(LS_BOOKMARKS, bm);
       }
-      return jsonResp({ ok: true, groups: bm.groups });
+      return jsonResp({ ok: true, success: true, groups: bm.groups });
     }
 
-    if (path === "/api/user/groups/rename" && method === "POST") {
-      const bm = readJson(LS_BOOKMARKS, DEFAULT_BOOKMARKS);
-      const body = JSON.parse(init.body || "{}");
-      const oldN = body.old_name, newN = (body.new_name || "").trim();
-      if (oldN && newN && bm.groups.includes(oldN)) {
+    if (path === "/api/user/groups/rename" && (method === "PUT" || method === "POST")) {
+      const bm = readBookmarksNormalized();
+      const body = parseBody(init);
+      const oldN = String(body.old_name || "").trim();
+      const newN = String(body.new_name || "").trim();
+      if (!oldN || !newN) return jsonResp({ ok: false, success: false, error: "Invalid group name" }, 400);
+      if (oldN !== newN && bm.groups.includes(newN)) {
+        return jsonResp({ ok: false, success: false, error: "A group with that name already exists" }, 409);
+      }
+      if (bm.groups.includes(oldN)) {
         bm.groups = bm.groups.map((g) => (g === oldN ? newN : g));
-        bm.groups_data[newN] = bm.groups_data[oldN] || { created_at: new Date().toISOString().slice(0, 10), notes: [], photos: [] };
-        delete bm.groups_data[oldN];
+        bm.groups_data[newN] = bm.groups_data[oldN] || { created_at: todayStamp(), notes: [], photos: [] };
+        if (oldN !== newN) delete bm.groups_data[oldN];
         bm.bookmarks.forEach((b) => { if (b.group === oldN) b.group = newN; });
         writeJson(LS_BOOKMARKS, bm);
       }
-      return jsonResp({ ok: true, groups: bm.groups });
+      return jsonResp({ ok: true, success: true, groups: bm.groups });
     }
 
+    // 11. Group Research Notes CRUD (with duplicate check support)
     if (path === "/api/user/groups/notes") {
-      const bm = readJson(LS_BOOKMARKS, DEFAULT_BOOKMARKS);
+      const bm = readBookmarksNormalized();
       if (method === "POST") {
-        const body = JSON.parse(init.body || "{}");
-        const grp = body.group || "Default / عام";
-        if (!bm.groups_data[grp]) bm.groups_data[grp] = { created_at: new Date().toISOString().slice(0, 10), notes: [], photos: [] };
-        const notes = bm.groups_data[grp].notes || [];
-        const existing = body.id ? notes.find((n) => n.id === body.id) : null;
+        const body = parseBody(init);
+        const grp = (body.group || DEFAULT_GROUP).trim() || DEFAULT_GROUP;
+        if (!bm.groups.includes(grp)) bm.groups.push(grp);
+        if (!bm.groups_data[grp]) bm.groups_data[grp] = { created_at: todayStamp(), notes: [], photos: [] };
+        const notes = bm.groups_data[grp].notes;
+        const existing = body.id ? notes.find((n) => String(n.id) === String(body.id)) : null;
+
+        if (!existing && body.check_duplicate) {
+          const dup = notes.find((n) =>
+            (body.source_note_id && n.source_note_id && n.source_note_id === body.source_note_id) ||
+            ((n.title || "").trim() === (body.title || "").trim() && (n.content || "").trim() === (body.content || "").trim())
+          );
+          if (dup) {
+            return jsonResp({ ok: false, success: false, already_exists: true, error: "Note already exists in this group" }, 409);
+          }
+        }
+
         if (existing) {
           existing.title = body.title || existing.title;
           existing.content = body.content !== undefined ? body.content : existing.content;
           existing.type = body.type || existing.type;
-          existing.updated_at = new Date().toISOString().slice(0, 10);
+          existing.updated_at = todayStamp();
         } else {
           notes.push({
-            id: "note_" + Date.now(),
+            id: "note_" + Date.now() + "_" + Math.floor(Math.random() * 1000),
             title: body.title || "Research Note",
             type: body.type || "markdown",
             content: body.content || "",
-            created_at: new Date().toISOString().slice(0, 10),
-            updated_at: new Date().toISOString().slice(0, 10)
+            source_note_id: body.source_note_id || "",
+            created_at: todayStamp(),
+            updated_at: todayStamp()
           });
         }
         bm.groups_data[grp].notes = notes;
-        writeJson(LS_BOOKMARKS, bm);
+        if (!writeJson(LS_BOOKMARKS, bm)) {
+          return jsonResp({ ok: false, success: false, error: "Browser storage limit reached." }, 507);
+        }
         refreshBackupStats();
-        return jsonResp({ ok: true, notes });
+        return jsonResp({ ok: true, success: true, notes });
       }
       if (method === "DELETE") {
         const grp = parsed.searchParams.get("group");
         const id = parsed.searchParams.get("id");
         if (bm.groups_data[grp]) {
-          bm.groups_data[grp].notes = (bm.groups_data[grp].notes || []).filter((n) => n.id !== id);
+          bm.groups_data[grp].notes = (bm.groups_data[grp].notes || []).filter((n) => String(n.id) !== String(id));
           writeJson(LS_BOOKMARKS, bm);
           refreshBackupStats();
         }
-        return jsonResp({ ok: true });
+        return jsonResp({ ok: true, success: true });
       }
     }
 
-    if (path === "/api/user/notes") {
-      return jsonResp({ notes: [] });
+    // 12. Group Photos / Manuscripts / PDFs CRUD
+    if (path === "/api/user/groups/photos") {
+      const bm = readBookmarksNormalized();
+      if (method === "POST") {
+        const body = parseBody(init);
+        const grp = (body.group || DEFAULT_GROUP).trim() || DEFAULT_GROUP;
+        if (!bm.groups.includes(grp)) bm.groups.push(grp);
+        if (!bm.groups_data[grp]) bm.groups_data[grp] = { created_at: todayStamp(), notes: [], photos: [] };
+        const dataUrl = String(body.file_data_base64 || "");
+        if (!dataUrl) return jsonResp({ ok: false, success: false, error: "Empty file data" }, 400);
+        const photo = {
+          id: "ph_" + Date.now() + "_" + Math.floor(Math.random() * 1000),
+          title: (body.title || body.filename || "Manuscript").trim(),
+          filename: (body.filename || "photo.png").trim(),
+          url: dataUrl,
+          file_data_base64: dataUrl,
+          created_at: todayStamp()
+        };
+        bm.groups_data[grp].photos.push(photo);
+        if (!writeJson(LS_BOOKMARKS, bm)) {
+          return jsonResp({ ok: false, success: false, error: "Browser storage limit reached (~5 MB). Export backup ZIP or remove large images." }, 507);
+        }
+        refreshBackupStats();
+        return jsonResp({ ok: true, success: true, photo, photos: bm.groups_data[grp].photos });
+      }
+      if (method === "DELETE") {
+        const grp = parsed.searchParams.get("group");
+        const id = parsed.searchParams.get("id");
+        if (bm.groups_data[grp]) {
+          bm.groups_data[grp].photos = (bm.groups_data[grp].photos || []).filter((p) => String(p.id) !== String(id));
+          writeJson(LS_BOOKMARKS, bm);
+          refreshBackupStats();
+        }
+        return jsonResp({ ok: true, success: true });
+      }
+    }
+
+    // 13. Standalone Research Notes & Assets Studio
+    if (path === "/api/user/notes" && method === "GET") {
+      const store = readNotesNormalized();
+      return jsonResp({
+        ok: true,
+        success: true,
+        notes: store.notes.map(({ content, ...meta }) => meta),
+        uploads: store.uploads
+      });
+    }
+
+    if (path === "/api/user/notes/file") {
+      const store = readNotesNormalized();
+      if (method === "GET") {
+        const name = parsed.searchParams.get("name") || "";
+        const found = store.notes.find((n) => n.name === name);
+        if (!found) return jsonResp({ error: "Note file not found" }, 404);
+        return jsonResp({ ok: true, success: true, name: found.name, type: found.type, content: found.content || "", size: found.size || 0, mtime: found.mtime || "" });
+      }
+      if (method === "POST") {
+        const body = parseBody(init);
+        const name = String(body.name || "").trim();
+        if (!name) return jsonResp({ ok: false, success: false, error: "Filename required" }, 400);
+        const content = body.content !== undefined ? String(body.content) : "";
+        const ftype = body.type || (name.toLowerCase().endsWith(".txt") ? "text" : "markdown");
+        const size = utf8ByteLength(content);
+        const mtime = todayStamp();
+        const existing = store.notes.find((n) => n.name === name);
+        if (existing) {
+          existing.content = content;
+          existing.type = ftype;
+          existing.size = size;
+          existing.mtime = mtime;
+        } else {
+          store.notes.unshift({ name, type: ftype, content, size, mtime });
+        }
+        if (!writeJson(LS_NOTES, store)) {
+          return jsonResp({ ok: false, success: false, error: "Browser storage limit reached." }, 507);
+        }
+        refreshBackupStats();
+        return jsonResp({ ok: true, success: true, name, type: ftype, size, mtime });
+      }
+      if (method === "DELETE") {
+        const name = parsed.searchParams.get("name") || "";
+        store.notes = store.notes.filter((n) => n.name !== name);
+        store.uploads = store.uploads.filter((u) => u.name !== name);
+        writeJson(LS_NOTES, store);
+        refreshBackupStats();
+        return jsonResp({ ok: true, success: true });
+      }
+    }
+
+    if (path === "/api/user/notes/rename" && (method === "PUT" || method === "POST")) {
+      const store = readNotesNormalized();
+      const body = parseBody(init);
+      const oldN = String(body.old_name || "").trim();
+      const newN = String(body.new_name || "").trim();
+      if (!oldN || !newN) return jsonResp({ ok: false, success: false, error: "Invalid filename" }, 400);
+      const noteHit = store.notes.find((n) => n.name === oldN);
+      const upHit = store.uploads.find((u) => u.name === oldN);
+      if (!noteHit && !upHit) return jsonResp({ ok: false, success: false, error: "File not found" }, 404);
+      if (oldN !== newN && (store.notes.some((n) => n.name === newN) || store.uploads.some((u) => u.name === newN))) {
+        return jsonResp({ ok: false, success: false, error: "A file with that name already exists" }, 409);
+      }
+      if (noteHit) {
+        noteHit.name = newN;
+        noteHit.mtime = todayStamp();
+      }
+      if (upHit) {
+        upHit.name = newN;
+        upHit.mtime = todayStamp();
+      }
+      writeJson(LS_NOTES, store);
+      return jsonResp({ ok: true, success: true, new_name: newN });
+    }
+
+    if (path === "/api/user/notes/upload" && method === "POST") {
+      const store = readNotesNormalized();
+      const body = parseBody(init);
+      const name = String(body.filename || ("upload_" + Date.now() + ".png")).trim();
+      const dataUrl = String(body.file_data_base64 || "");
+      if (!dataUrl) return jsonResp({ ok: false, success: false, error: "Empty file data" }, 400);
+      const bytes = dataUrlToBytes(dataUrl);
+      const entry = {
+        name,
+        type: "image",
+        size: bytes.length,
+        mtime: todayStamp(),
+        url: dataUrl
+      };
+      store.uploads = store.uploads.filter((u) => u.name !== name);
+      store.uploads.unshift(entry);
+      if (!writeJson(LS_NOTES, store)) {
+        return jsonResp({ ok: false, success: false, error: "Browser storage limit reached (~5 MB). Export backup ZIP or remove large images." }, 507);
+      }
+      refreshBackupStats();
+      return jsonResp({ ok: true, success: true, file: entry });
     }
 
     const resp = await origFetch(input, init);
@@ -886,11 +1380,15 @@
     return resp;
   };
 
-  // Expose helper for programmatic use/debugging
-  window.ShamelaCloudBackup = { exportAllUserDataZip, importAllUserDataZip, refreshBackupStats };
+  // Expose helper for app.js hooks & programmatic debugging
+  window.ShamelaCloudBackup = {
+    exportAllUserDataZip,
+    importAllUserDataZip,
+    exportGroupZip,
+    refreshBackupStats
+  };
 
   document.addEventListener("DOMContentLoaded", async () => {
-    // Inject Backup & Restore ZIP panel inside Settings modal
     injectBackupPanelInSettings();
     const settingsBtn = document.getElementById("btn-settings-toggle");
     if (settingsBtn) {
