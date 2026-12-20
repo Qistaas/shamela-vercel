@@ -667,9 +667,11 @@ class handler(BaseHTTPRequestHandler):
             if path == "/api/export/book/print":
                 return self.handle_export_book_print(query)
             if path == "/api/settings":
+                target_str = f"hf://{HF_SOURCE_TYPE}:{HF_BUCKET_ID if HF_SOURCE_TYPE == 'bucket' else HF_DATASET_ID}"
                 return self.send_json({
                     "cloud_mode": True,
-                    "db_path": f"hf://{HF_SOURCE_TYPE}:{HF_BUCKET_ID if HF_SOURCE_TYPE == 'bucket' else HF_DATASET_ID}",
+                    "db_path": target_str,
+                    "db_root": target_str,
                     "network_access": "cloud",
                     "total_books_indexed": len(load_book_index()),
                 })

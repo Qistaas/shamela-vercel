@@ -614,6 +614,39 @@
     return manifest.counts;
   }
 
+  function bytesToDataUrl(bytes, filename) {
+    if (!bytes || !bytes.length) return "";
+    const ext = String(filename || "").split(".").pop().toLowerCase();
+    const mimeMap = {
+      png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", webp: "image/webp",
+      gif: "image/gif", svg: "image/svg+xml", bmp: "image/bmp", pdf: "application/pdf"
+    };
+    const mime = mimeMap[ext] || "application/octet-stream";
+    let bin = "";
+    const chunk = 0x8000;
+    for (let i = 0; i < bytes.length; i += chunk) {
+      bin += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
+    }
+    return `data:${mime};base64,${btoa(bin)}`;
+  }
+
+  function resolveZipAssetAsDataUrl(fname, currentUrl, entries) {
+    if (currentUrl && String(currentUrl).startsWith("data:")) return currentUrl;
+    const base = String(fname || "").split(/[\\/]/).pop();
+    if (!base) return currentUrl || "";
+    for (const [zname, zbytes] of Object.entries(entries || {})) {
+      const zbase = zname.split("/").pop();
+      if (zbase === base && (
+        zname.startsWith("backup_assets/uploads/") ||
+        zname.startsWith("photos/") ||
+        zname.startsWith("standalone_uploads/")
+      )) {
+        return bytesToDataUrl(zbytes, base);
+      }
+    }
+    return currentUrl || "";
+  }
+
   async function importAllUserDataZip(file, mode = "merge") {
     const buf = await file.arrayBuffer();
     const entries = await readZipFile(buf);
@@ -625,6 +658,15 @@
     if (entries["bookmarks.json"]) {
       const incoming = JSON.parse(dec.decode(entries["bookmarks.json"]));
       let target = mode === "replace" ? JSON.parse(JSON.stringify(DEFAULT_BOOKMARKS)) : readBookmarksNormalized();
+      const hydratePhoto = (p) => {
+        const clone = Object.assign({}, p);
+        const dataUrl = resolveZipAssetAsDataUrl(clone.filename, clone.url || clone.file_data_base64, entries);
+        if (dataUrl) {
+          clone.url = dataUrl;
+          clone.file_data_base64 = dataUrl;
+        }
+        return clone;
+      };
       if (mode === "replace") {
         target = {
           groups: Array.isArray(incoming.groups) && incoming.groups.length ? incoming.groups : [DEFAULT_GROUP],
@@ -632,6 +674,11 @@
           bookmarks: Array.isArray(incoming.bookmarks) ? incoming.bookmarks : []
         };
         if (!target.groups.includes(DEFAULT_GROUP)) target.groups.unshift(DEFAULT_GROUP);
+        for (const gdata of Object.values(target.groups_data)) {
+          if (gdata && Array.isArray(gdata.photos)) {
+            gdata.photos = gdata.photos.map(hydratePhoto);
+          }
+        }
         stats.groups = target.groups.length;
         stats.bookmarks = target.bookmarks.length;
         stats.notes = Object.values(target.groups_data).reduce((s, g) => s + ((g && g.notes) ? g.notes.length : 0), 0);
@@ -671,7 +718,7 @@
           const existingPhotoIds = new Set(curPhotos.map((p) => p.id));
           for (const p of (gdata && gdata.photos) || []) {
             if (!existingPhotoIds.has(p.id)) {
-              curPhotos.push(p);
+              curPhotos.push(hydratePhoto(p));
               existingPhotoIds.add(p.id);
               stats.photos++;
             }
@@ -723,8 +770,11 @@
       const uploadNames = new Set(targetN.uploads.map((u) => u.name));
       for (const u of incomingN.uploads || []) {
         if (u && u.name && !uploadNames.has(u.name)) {
-          targetN.uploads.push(u);
-          uploadNames.add(u.name);
+          const cloneU = Object.assign({}, u);
+          const dataUrl = resolveZipAssetAsDataUrl(cloneU.name, cloneU.url, entries);
+          if (dataUrl) cloneU.url = dataUrl;
+          targetN.uploads.push(cloneU);
+          uploadNames.add(cloneU.name);
           stats.standalone_notes++;
         }
       }
@@ -748,113 +798,30 @@
     return stats;
   }
 
-  // ---------- Inject Backup/Restore + HF Connection Check UI inside Settings Modal ----------
-  async function refreshBackupStats() {
-    const el = document.getElementById("cloud-backup-stats");
-    if (!el) return;
+  // ---------- Synced Backup Stats Updater (Native Settings Panel) ----------
+  async function computeBackupStats() {
     const bm = readBookmarksNormalized();
     const notesStore = readNotesNormalized();
     const notesCount = Object.values(bm.groups_data || {}).reduce((s, g) => s + ((g && g.notes) ? g.notes.length : 0), 0);
     const photosCount = Object.values(bm.groups_data || {}).reduce((s, g) => s + ((g && g.photos) ? g.photos.length : 0), 0);
     const trans = await idbGetAllTrans();
-    el.textContent = `${bm.groups.length} Groups · ${bm.bookmarks.length} Bookmarks · ${notesCount} Notes · ${photosCount} Photos · ${notesStore.notes.length + notesStore.uploads.length} Studio Files · ${trans.length} Cached Translations`;
+    return {
+      ok: true,
+      success: true,
+      groups: bm.groups.length,
+      bookmarks: bm.bookmarks.length,
+      notes: notesCount,
+      photos: photosCount,
+      standalone_notes: notesStore.notes.length + notesStore.uploads.length,
+      translations: trans.length
+    };
   }
 
-  function injectBackupPanelInSettings() {
-    if (document.getElementById("cloud-backup-section")) return;
-    const modalBody = document.querySelector("#modal-settings .modal-body");
-    if (!modalBody) return;
-
-    const section = document.createElement("div");
-    section.id = "cloud-backup-section";
-    section.style.cssText = "margin-top:16px;padding:14px;border:1px solid var(--border-color,#cbd5e1);border-radius:10px;background:var(--bg-main,#f8fafc);";
-    section.innerHTML = `
-      <div style="font-weight:700;font-size:0.95rem;margin-bottom:4px;">Cloud Backup, Restore &amp; Diagnostics</div>
-      <div id="cloud-backup-stats" style="font-size:0.82rem;color:var(--text-muted,#64748b);margin-bottom:10px;">Loading cache counts...</div>
-      <label style="display:flex;align-items:center;gap:6px;font-size:0.82rem;margin-bottom:10px;cursor:pointer;">
-        <input type="checkbox" id="cloud-export-include-keys"> Include saved API keys in exported ZIP
-      </label>
-      <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;">
-        <button type="button" class="btn-primary btn-sm" id="cloud-btn-export-zip">Export All Data (.zip)</button>
-        <select id="cloud-import-mode" style="padding:5px 8px;border-radius:6px;border:1px solid var(--border-color,#cbd5e1);font-size:0.82rem;">
-          <option value="merge">Import Mode: Merge</option>
-          <option value="replace">Import Mode: Replace</option>
-        </select>
-        <button type="button" class="btn-secondary btn-sm" id="cloud-btn-import-zip">Import Backup (.zip)</button>
-        <input type="file" id="cloud-input-import-zip" accept=".zip" style="display:none;">
-        <button type="button" class="btn-secondary btn-sm" id="cloud-btn-clear-trans">Clear Translation Cache</button>
-        <button type="button" class="btn-secondary btn-sm" id="cloud-btn-hf-check">Test HF Connection</button>
-      </div>
-      <div id="cloud-backup-msg" style="font-size:0.82rem;margin-top:8px;color:#0f766e;white-space:pre-wrap;"></div>
-    `;
-    modalBody.appendChild(section);
-
-    const msgEl = document.getElementById("cloud-backup-msg");
-    document.getElementById("cloud-btn-export-zip").addEventListener("click", async () => {
-      try {
-        const incKeys = document.getElementById("cloud-export-include-keys").checked;
-        const counts = await exportAllUserDataZip(incKeys);
-        msgEl.style.color = "#0f766e";
-        msgEl.textContent = `Exported ZIP: ${counts.groups} groups, ${counts.bookmarks} bookmarks, ${counts.notes} notes, ${counts.photos} photos, ${counts.standalone_notes} studio files, ${counts.translations} translations.`;
-      } catch (err) {
-        msgEl.style.color = "#dc2626";
-        msgEl.textContent = "Export error: " + err.message;
-      }
-    });
-
-    const fileInput = document.getElementById("cloud-input-import-zip");
-    document.getElementById("cloud-btn-import-zip").addEventListener("click", () => fileInput.click());
-    fileInput.addEventListener("change", async (e) => {
-      const f = e.target.files && e.target.files[0];
-      if (!f) return;
-      try {
-        const mode = document.getElementById("cloud-import-mode").value;
-        const stats = await importAllUserDataZip(f, mode);
-        msgEl.style.color = "#0f766e";
-        msgEl.textContent = `Imported (${mode}): ${stats.groups} groups, ${stats.bookmarks} bookmarks, ${stats.notes} notes, ${stats.photos} photos, ${stats.standalone_notes} studio files, ${stats.translations} translations. Reloading...`;
-        await refreshBackupStats();
-        setTimeout(() => window.location.reload(), 900);
-      } catch (err) {
-        msgEl.style.color = "#dc2626";
-        msgEl.textContent = "Import error: " + err.message;
-      } finally {
-        fileInput.value = "";
-      }
-    });
-
-    document.getElementById("cloud-btn-clear-trans").addEventListener("click", async () => {
-      await idbClearAllTrans();
-      await refreshBackupStats();
-      msgEl.style.color = "#0f766e";
-      msgEl.textContent = "Translation cache cleared.";
-    });
-
-    document.getElementById("cloud-btn-hf-check").addEventListener("click", async () => {
-      msgEl.style.color = "#475569";
-      msgEl.textContent = "Testing Hugging Face connection for Official, Golden & Category 43...";
-      try {
-        const r = await origFetch("/api/hf-check");
-        const d = await r.json();
-        const lines = [`Target: ${d.source_type || "?"}:${d.target || "?"} (has_hf_token=${d.has_hf_token})`];
-        if (d.token_info) {
-          const ti = d.token_info;
-          lines.push(`Token format hf_*: ${ti.starts_with_hf_ ? "YES" : "NO (len=" + ti.token_len + ")"} · Account: ${ti.account || ti.whoami_error || "unknown"}${ti.role ? " (" + ti.role + ")" : ""}`);
-        }
-        if (d.checks) {
-          for (const [label, res] of Object.entries(d.checks)) {
-            lines.push(`• ${label}: ${res.ok ? "OK (HTTP " + res.http_status + ")" : "FAIL (" + (res.error || ("HTTP " + res.http_status)) + ")"}`);
-          }
-        }
-        if (d.error) lines.push(`Note: ${d.error}`);
-        msgEl.style.color = d.ok ? "#0f766e" : "#dc2626";
-        msgEl.textContent = lines.join("\n");
-      } catch (err) {
-        msgEl.style.color = "#dc2626";
-        msgEl.textContent = "HF check failed: " + err.message;
-      }
-    });
-
-    refreshBackupStats();
+  async function refreshBackupStats() {
+    const el = document.getElementById("backup-stats-text");
+    if (!el) return;
+    const s = await computeBackupStats();
+    el.textContent = `${s.groups} Groups · ${s.bookmarks} Bookmarks · ${s.notes} Notes · ${s.photos} Photos · ${s.standalone_notes} Studio Files · ${s.translations} Cached Translations`;
   }
 
   // ---------- Optional Login Overlay ----------
@@ -1008,7 +975,15 @@
       return jsonResp({ error: "Direct local disk Markdown paths are unavailable in cloud mode. Drag & drop the .md file or use Research Notes Studio." }, 404);
     }
 
-    // 6. User Info & Folder Init
+    // 6. Backup Stats, Clear Cache & User Info / Folder Init
+    if (path === "/api/user/backup/stats" && method === "GET") {
+      return jsonResp(await computeBackupStats());
+    }
+    if (path === "/api/user/backup/translations" && method === "DELETE") {
+      await idbClearAllTrans();
+      await refreshBackupStats();
+      return jsonResp({ ok: true, success: true });
+    }
     if (path === "/api/user/info" || path === "/api/user/folder/init") {
       const bm = readBookmarksNormalized();
       const trans = await idbGetAllTrans();
@@ -1393,14 +1368,7 @@
   };
 
   document.addEventListener("DOMContentLoaded", async () => {
-    injectBackupPanelInSettings();
-    const settingsBtn = document.getElementById("btn-settings-toggle");
-    if (settingsBtn) {
-      settingsBtn.addEventListener("click", () => {
-        setTimeout(() => { injectBackupPanelInSettings(); refreshBackupStats(); }, 60);
-      });
-    }
-
+    refreshBackupStats();
     try {
       const r = await origFetch("/api/auth/status");
       if (r.ok) {

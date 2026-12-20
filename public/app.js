@@ -581,6 +581,21 @@ function initDomReferences() {
   dom.btnToggleKeyVisibility = document.getElementById("btn-toggle-key-visibility");
   dom.apiKeysCountPill = document.getElementById("api-keys-count-pill");
   dom.apiKeySaveStatus = document.getElementById("api-key-save-status");
+
+  // Backup & Restore ZIP Elements
+  dom.settingsDbPathGroup = document.getElementById("settings-db-path-group");
+  dom.settingsSuggestedPathsGroup = document.getElementById("settings-suggested-paths-group");
+  dom.settingsNetworkGroup = document.getElementById("settings-network-group");
+  dom.settingsNetworkDivider = document.getElementById("settings-network-divider");
+  dom.backupStatsText = document.getElementById("backup-stats-text");
+  dom.chkBackupIncludeKeys = document.getElementById("chk-backup-include-keys");
+  dom.btnBackupExportZip = document.getElementById("btn-backup-export-zip");
+  dom.selectBackupImportMode = document.getElementById("select-backup-import-mode");
+  dom.btnBackupImportZip = document.getElementById("btn-backup-import-zip");
+  dom.inputBackupImportZip = document.getElementById("input-backup-import-zip");
+  dom.btnBackupClearTrans = document.getElementById("btn-backup-clear-trans");
+  dom.btnHfCheck = document.getElementById("btn-hf-check");
+  dom.backupStatusMsg = document.getElementById("backup-status-msg");
 }
 
 function initThemeAndLang() {
@@ -1196,6 +1211,22 @@ function initEventListeners() {
   }
   if (dom.btnSaveNetworkAccess) {
     dom.btnSaveNetworkAccess.addEventListener("click", saveNetworkAccess);
+  }
+  if (dom.btnBackupExportZip) {
+    dom.btnBackupExportZip.addEventListener("click", exportAllBackupZip);
+  }
+  if (dom.btnBackupImportZip && dom.inputBackupImportZip) {
+    dom.btnBackupImportZip.addEventListener("click", () => dom.inputBackupImportZip.click());
+    dom.inputBackupImportZip.addEventListener("change", (e) => {
+      const f = e.target.files && e.target.files[0];
+      if (f) importAllBackupZip(f);
+    });
+  }
+  if (dom.btnBackupClearTrans) {
+    dom.btnBackupClearTrans.addEventListener("click", clearAllTranslationsCache);
+  }
+  if (dom.btnHfCheck) {
+    dom.btnHfCheck.addEventListener("click", testHfConnection);
   }
   if (dom.selectTranslateLang) {
     dom.selectTranslateLang.addEventListener("change", () => {
@@ -2546,7 +2577,10 @@ async function selectBook(bookId, targetVal = 1, isPageNum = false, targetPart =
       dom.activeBookTitle.textContent = `Book #${bookId}`;
       dom.activeBookAuthor.textContent = "";
       dom.pageBodyText.dir = "ltr";
-      dom.pageBodyText.innerHTML = `<div style="padding:20px;border:1px solid #fca5a5;background:#fef2f2;color:#991b1b;border-radius:10px;line-height:1.6;"><strong>Failed to load book #${escapeHtml(String(bookId))}</strong><br>${escapeHtml(msg)}<br><small style="color:#7f1d1d;">Tip: Open Settings (⚙️) and click <strong>Test HF Connection</strong> to verify Hugging Face token permissions.</small></div>`;
+      const tipHtml = window.ShamelaCloudBackup
+        ? `<br><small style="color:#7f1d1d;">Tip: Open Settings (⚙️) and click <strong>Test HF Connection</strong> to verify Hugging Face token permissions.</small>`
+        : "";
+      dom.pageBodyText.innerHTML = `<div style="padding:20px;border:1px solid #fca5a5;background:#fef2f2;color:#991b1b;border-radius:10px;line-height:1.6;"><strong>Failed to load book #${escapeHtml(String(bookId))}</strong><br>${escapeHtml(msg)}${tipHtml}</div>`;
       if (dom.pageFootnotesContainer) dom.pageFootnotesContainer.style.display = "none";
       showToast(`Book Load Error: ${msg}`, "error");
       return;
@@ -2920,32 +2954,49 @@ async function openSettingsModal() {
   dom.modalSettings.style.display = "flex";
   loadUserFolderInfoInSettings();
   loadApiKeysTable();
+  loadBackupStats();
   try {
     const res = await fetch("/api/settings");
     const data = await res.json();
-    dom.inputDbPath.value = data.db_root || "";
+    const isCloud = Boolean(data.cloud_mode || window.ShamelaCloudBackup);
+
+    if (dom.inputDbPath) {
+      dom.inputDbPath.value = data.db_root || data.db_path || "";
+      dom.inputDbPath.readOnly = isCloud;
+    }
+    if (dom.btnSaveDbPath) dom.btnSaveDbPath.style.display = isCloud ? "none" : "inline-block";
+    if (dom.settingsSuggestedPathsGroup) dom.settingsSuggestedPathsGroup.style.display = isCloud ? "none" : "block";
+    if (dom.settingsNetworkGroup) dom.settingsNetworkGroup.style.display = isCloud ? "none" : "block";
+    if (dom.settingsNetworkDivider) dom.settingsNetworkDivider.style.display = isCloud ? "none" : "block";
+    if (dom.inputMdFilePath) dom.inputMdFilePath.style.display = isCloud ? "none" : "";
+    if (dom.btnLoadMdPath) dom.btnLoadMdPath.style.display = isCloud ? "none" : "";
+    if (dom.btnHfCheck) dom.btnHfCheck.style.display = isCloud ? "inline-flex" : "none";
     
     const count = (data.total_books_indexed || 0).toLocaleString();
-    dom.settingsStatusText.textContent = I18N[state.lang].connectedStatus.replace("{count}", count);
+    dom.settingsStatusText.textContent = isCloud
+      ? `☁️ Cloud Connected: ${count} Books indexed (${data.db_path || "Hugging Face"})`
+      : I18N[state.lang].connectedStatus.replace("{count}", count);
 
     // Populate suggested buttons
-    dom.suggestedPathsList.innerHTML = "";
-    if (data.suggested_paths && data.suggested_paths.length > 0) {
-      data.suggested_paths.forEach((p) => {
-        const btn = document.createElement("button");
-        btn.className = "btn-suggested-path";
-        btn.textContent = p;
-        btn.addEventListener("click", () => {
-          dom.inputDbPath.value = p;
+    if (dom.suggestedPathsList) {
+      dom.suggestedPathsList.innerHTML = "";
+      if (!isCloud && data.suggested_paths && data.suggested_paths.length > 0) {
+        data.suggested_paths.forEach((p) => {
+          const btn = document.createElement("button");
+          btn.className = "btn-suggested-path";
+          btn.textContent = p;
+          btn.addEventListener("click", () => {
+            dom.inputDbPath.value = p;
+          });
+          dom.suggestedPathsList.appendChild(btn);
         });
-        dom.suggestedPathsList.appendChild(btn);
-      });
+      }
     }
 
-    if (dom.selectNetworkAccess) {
+    if (!isCloud && dom.selectNetworkAccess) {
       dom.selectNetworkAccess.value = data.network_access || "local";
     }
-    if (dom.settingsLanUrls) {
+    if (!isCloud && dom.settingsLanUrls) {
       const ips = data.lan_ips || [];
       const port = data.port || 58765;
       if (data.network_access === "lan" && ips.length > 0) {
@@ -4462,6 +4513,147 @@ async function loadUserFolderInfoInSettings() {
     }
   } catch (err) {
     console.error("Failed to load user folder info:", err);
+  }
+}
+
+async function loadBackupStats() {
+  if (!dom.backupStatsText) return;
+  try {
+    const res = await fetch("/api/user/backup/stats");
+    if (!res.ok) return;
+    const d = await res.json();
+    dom.backupStatsText.textContent = `${d.groups || 0} Groups · ${d.bookmarks || 0} Bookmarks · ${d.notes || 0} Notes · ${d.photos || 0} Photos · ${d.standalone_notes || 0} Studio Files · ${d.translations || 0} Cached Translations`;
+  } catch (_) {}
+}
+
+async function exportAllBackupZip() {
+  const incKeys = Boolean(dom.chkBackupIncludeKeys && dom.chkBackupIncludeKeys.checked);
+  if (dom.backupStatusMsg) {
+    dom.backupStatusMsg.style.color = "#475569";
+    dom.backupStatusMsg.textContent = "Packaging full user backup (.zip)...";
+  }
+  try {
+    if (window.ShamelaCloudBackup && typeof window.ShamelaCloudBackup.exportAllUserDataZip === "function") {
+      const counts = await window.ShamelaCloudBackup.exportAllUserDataZip(incKeys);
+      if (dom.backupStatusMsg) {
+        dom.backupStatusMsg.style.color = "#0f766e";
+        dom.backupStatusMsg.textContent = `Exported ZIP: ${counts.groups} groups, ${counts.bookmarks} bookmarks, ${counts.notes} notes, ${counts.photos || 0} photos, ${counts.standalone_notes || 0} studio files, ${counts.translations} translations.`;
+      }
+      return;
+    }
+    const a = document.createElement("a");
+    a.href = `/api/user/backup/export?include_keys=${incKeys ? 1 : 0}`;
+    a.download = `shamela_user_backup_${new Date().toISOString().slice(0, 10)}.zip`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    if (dom.backupStatusMsg) {
+      dom.backupStatusMsg.style.color = "#0f766e";
+      dom.backupStatusMsg.textContent = "Backup ZIP download started!";
+    }
+    showToast("Downloading full user backup ZIP...", "success");
+  } catch (err) {
+    if (dom.backupStatusMsg) {
+      dom.backupStatusMsg.style.color = "#dc2626";
+      dom.backupStatusMsg.textContent = "Export error: " + (err.message || err);
+    }
+  }
+}
+
+async function importAllBackupZip(file) {
+  const mode = (dom.selectBackupImportMode && dom.selectBackupImportMode.value) || "merge";
+  if (mode === "replace") {
+    const ok = confirm(state.lang === "ar"
+      ? "سيتم استبدال جميع العلامات والملاحظات والمفاتيح والترجمات الحالية بمحتويات الأرشيف. هل تريد المتابعة؟"
+      : "Replace mode will overwrite all current bookmarks, notes, settings, and cached translations with the backup ZIP. Continue?");
+    if (!ok) {
+      if (dom.inputBackupImportZip) dom.inputBackupImportZip.value = "";
+      return;
+    }
+  }
+  if (dom.backupStatusMsg) {
+    dom.backupStatusMsg.style.color = "#475569";
+    dom.backupStatusMsg.textContent = `Importing backup (${mode})...`;
+  }
+  try {
+    let stats;
+    if (window.ShamelaCloudBackup && typeof window.ShamelaCloudBackup.importAllUserDataZip === "function") {
+      stats = await window.ShamelaCloudBackup.importAllUserDataZip(file, mode);
+    } else {
+      const b64 = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(reader.result);
+        reader.onerror = () => reject(reader.error || new Error("File read error"));
+        reader.readAsDataURL(file);
+      });
+      const res = await fetch("/api/user/backup/import", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ zip_base64: b64, mode })
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) throw new Error(data.error || "Import failed");
+      stats = data.stats || {};
+    }
+    if (dom.backupStatusMsg) {
+      dom.backupStatusMsg.style.color = "#0f766e";
+      dom.backupStatusMsg.textContent = `Imported (${mode}): ${stats.groups || 0} groups, ${stats.bookmarks || 0} bookmarks, ${stats.notes || 0} notes, ${stats.photos || 0} photos, ${stats.standalone_notes || 0} studio files, ${stats.translations || 0} translations. Reloading...`;
+    }
+    await loadBackupStats();
+    setTimeout(() => window.location.reload(), 900);
+  } catch (err) {
+    if (dom.backupStatusMsg) {
+      dom.backupStatusMsg.style.color = "#dc2626";
+      dom.backupStatusMsg.textContent = "Import error: " + (err.message || err);
+    }
+  } finally {
+    if (dom.inputBackupImportZip) dom.inputBackupImportZip.value = "";
+  }
+}
+
+async function clearAllTranslationsCache() {
+  if (!confirm(state.lang === "ar" ? "هل تريد مسح جميع الترجمات المحفوظة في الكاش؟" : "Clear all cached translations?")) return;
+  try {
+    const res = await fetch("/api/user/backup/translations", { method: "DELETE" });
+    const d = await res.json();
+    if (!res.ok || d.error) throw new Error(d.error || "Clear failed");
+    await loadBackupStats();
+    if (dom.backupStatusMsg) {
+      dom.backupStatusMsg.style.color = "#0f766e";
+      dom.backupStatusMsg.textContent = "Translation cache cleared.";
+    }
+    checkCachedTranslation();
+  } catch (err) {
+    if (dom.backupStatusMsg) {
+      dom.backupStatusMsg.style.color = "#dc2626";
+      dom.backupStatusMsg.textContent = "Error: " + (err.message || err);
+    }
+  }
+}
+
+async function testHfConnection() {
+  if (!dom.backupStatusMsg) return;
+  dom.backupStatusMsg.style.color = "#475569";
+  dom.backupStatusMsg.textContent = "Testing Hugging Face connection for Official, Golden & Category 43...";
+  try {
+    const r = await fetch("/api/hf-check");
+    const d = await r.json();
+    const lines = [`Target: ${d.source_type || "?"}:${d.target || "?"} (has_hf_token=${d.has_hf_token})`];
+    if (d.token_info) {
+      const ti = d.token_info;
+      lines.push(`Token format hf_*: ${ti.starts_with_hf_ ? "YES" : "NO (len=" + ti.token_len + ")"} · Account: ${ti.account || ti.whoami_error || "unknown"}${ti.role ? " (" + ti.role + ")" : ""}`);
+    }
+    if (d.checks) {
+      for (const [label, res] of Object.entries(d.checks)) {
+        lines.push(`• ${label}: ${res.ok ? "OK (HTTP " + res.http_status + ")" : "FAIL (" + (res.error || ("HTTP " + res.http_status)) + ")"}`);
+      }
+    }
+    if (d.error) lines.push(`Note: ${d.error}`);
+    dom.backupStatusMsg.style.color = d.ok ? "#0f766e" : "#dc2626";
+    dom.backupStatusMsg.textContent = lines.join("\n");
+  } catch (err) {
+    dom.backupStatusMsg.style.color = "#dc2626";
+    dom.backupStatusMsg.textContent = "HF check failed: " + (err.message || err);
   }
 }
 

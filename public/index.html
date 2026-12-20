@@ -287,7 +287,7 @@
           <span id="settings-status-text">Connected: 30,177 Books indexed</span>
         </div>
         
-        <div class="settings-field-group">
+        <div class="settings-field-group" id="settings-db-path-group">
           <label class="settings-label" id="t-settings-path-label">Active Database Directory (مسار مجلد المكتبة):</label>
           <div class="settings-input-row">
             <input type="text" id="input-db-path" spellcheck="false" placeholder="C:\Assistants\Tareeq As Sahih Tool\Shamela_Extended">
@@ -296,7 +296,7 @@
           <div class="settings-hint" id="settings-feedback-hint">Point this to any Shamela_Extended directory containing master.db and category folders.</div>
         </div>
 
-        <div class="suggested-paths-section">
+        <div class="suggested-paths-section" id="settings-suggested-paths-group">
           <span class="suggested-title" id="t-settings-suggested">Detected Local Databases (المسارات المكتشفة):</span>
           <div class="suggested-buttons-list" id="suggested-paths-list"></div>
         </div>
@@ -455,7 +455,7 @@
           </div>
         </div>
 
-        <hr class="settings-divider">
+        <hr class="settings-divider" id="settings-network-divider">
 
         <!-- Network Access (Wi-Fi / LAN) Section in Settings -->
         <div class="settings-field-group" id="settings-network-group">
@@ -484,6 +484,32 @@
             <button id="btn-browse-md-file" class="btn-secondary">Browse (.md)...</button>
           </div>
           <div class="settings-hint" id="settings-md-hint">Drag & drop any .md file directly onto this window, or enter its path above. Each browser tab can view a separate file.</div>
+        </div>
+
+        <hr class="settings-divider">
+
+        <!-- Full Backup & Restore User Data (.ZIP) Section (Synced across Local & Cloud) -->
+        <div class="settings-field-group" id="settings-backup-group">
+          <div class="user-folder-header-row">
+            <label class="settings-label" id="t-settings-backup-title">📦 Backup &amp; Restore User Data (.ZIP) / النسخ الاحتياطي والاستعادة</label>
+          </div>
+          <div id="backup-stats-text" class="settings-hint" style="margin-bottom:8px;">Loading backup statistics...</div>
+          <label style="display:flex;align-items:center;gap:6px;font-size:0.84rem;margin-bottom:10px;cursor:pointer;">
+            <input type="checkbox" id="chk-backup-include-keys">
+            <span id="t-backup-include-keys">Include saved API keys in exported ZIP / تضمين مفاتيح الـ API المحفوظة</span>
+          </label>
+          <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;">
+            <button type="button" class="btn-primary btn-sm" id="btn-backup-export-zip">📦 Export All Data (.zip)</button>
+            <select id="select-backup-import-mode" class="form-select-styled" style="width:auto;min-width:170px;padding:6px 10px;font-size:0.84rem;">
+              <option value="merge">Import Mode: Merge (دمج)</option>
+              <option value="replace">Import Mode: Replace (استبدال)</option>
+            </select>
+            <button type="button" class="btn-secondary btn-sm" id="btn-backup-import-zip">📥 Import Backup (.zip)</button>
+            <input type="file" id="input-backup-import-zip" accept=".zip" style="display:none;">
+            <button type="button" class="btn-secondary btn-sm" id="btn-backup-clear-trans">🗑️ Clear Translation Cache</button>
+            <button type="button" class="btn-secondary btn-sm" id="btn-hf-check" style="display:none;">🔍 Test HF Connection</button>
+          </div>
+          <div id="backup-status-msg" style="font-size:0.83rem;margin-top:8px;color:#0f766e;white-space:pre-wrap;"></div>
         </div>
       </div>
     </div>
@@ -1050,7 +1076,7 @@
     </div>
   </div>
 
-  <script src="cloud-adapter.js?v=1.3"></script>
-  <script src="app.js?v=6.6"></script>
+  <script src="cloud-adapter.js?v=1.4"></script>
+  <script src="app.js?v=6.7"></script>
 </body>
 </html>
