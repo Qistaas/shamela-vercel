@@ -678,8 +678,15 @@ class handler(BaseHTTPRequestHandler):
             return self.send_json({"error": f"Endpoint not available in cloud-viewer mode: {path}"}, 404)
         except urllib.error.HTTPError as he:
             target = HF_BUCKET_ID if HF_SOURCE_TYPE == "bucket" else HF_DATASET_ID
+            hint = "Check HF_TOKEN permissions and HF_BUCKET_ID/HF_DATASET_ID."
+            if not HF_TOKEN:
+                hint = "HF_TOKEN is empty in Vercel Environment Variables."
+            elif not HF_TOKEN.startswith("hf_"):
+                hint = "HF_TOKEN does not start with 'hf_' (do NOT use AWS S3 keys HFAK.../hex; paste the hf_... Hugging Face Access Token)."
+            elif he.code in (401, 403):
+                hint = "HF_TOKEN was rejected by Hugging Face (revoked, expired, wrong account, or missing bucket read access). Paste a valid hf_... token for the account owning this bucket and Redeploy."
             return self.send_json({
-                "error": f"Hugging Face HTTP {he.code} on {HF_SOURCE_TYPE}:{target} (has_token={bool(HF_TOKEN)}). Check HF_TOKEN permissions and HF_BUCKET_ID/HF_DATASET_ID."
+                "error": f"Hugging Face HTTP {he.code} on {HF_SOURCE_TYPE}:{target} (has_token={bool(HF_TOKEN)}). {hint}"
             }, 502)
         except Exception as e:
             return self.send_json({"error": str(e)}, 500)
@@ -1145,14 +1152,38 @@ class handler(BaseHTTPRequestHandler):
                 all_ok = False
                 checks[label] = {"ok": False, "sample": sample, "error": str(ex)}
 
+        token_info = {
+            "has_hf_token": bool(HF_TOKEN),
+            "starts_with_hf_": HF_TOKEN.startswith("hf_") if HF_TOKEN else False,
+            "token_len": len(HF_TOKEN) if HF_TOKEN else 0,
+            "account": None,
+            "role": None,
+            "whoami_error": None,
+        }
+        if HF_TOKEN and HF_TOKEN.startswith("hf_"):
+            try:
+                wreq = urllib.request.Request(
+                    "https://huggingface.co/api/whoami-v2",
+                    headers={"Authorization": f"Bearer {HF_TOKEN}", "User-Agent": "ShamelaExtendedVercel/1.0"},
+                )
+                with urllib.request.urlopen(wreq, timeout=10) as wr:
+                    wd = json.loads(wr.read().decode("utf-8"))
+                    token_info["account"] = wd.get("name")
+                    token_info["role"] = wd.get("auth", {}).get("accessToken", {}).get("role")
+            except urllib.error.HTTPError as whe:
+                token_info["whoami_error"] = f"HTTP {whe.code}"
+            except Exception as wex:
+                token_info["whoami_error"] = str(wex)
+
         status_code = 200 if all_ok else 502
         return self.send_json({
             "ok": all_ok,
             "source_type": HF_SOURCE_TYPE,
             "target": target,
             "has_hf_token": bool(HF_TOKEN),
+            "token_info": token_info,
             "checks": checks,
-            "error": None if all_ok else f"One or more HF checks failed on {HF_SOURCE_TYPE}:{target}. Verify HF_TOKEN has Read access to this bucket/dataset.",
+            "error": None if all_ok else f"One or more HF checks failed on {HF_SOURCE_TYPE}:{target}. Verify HF_TOKEN is an active hf_... token from the owner account.",
         }, status_code)
 
     def handle_export_page_md(self, query):

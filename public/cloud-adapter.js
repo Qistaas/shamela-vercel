@@ -836,6 +836,10 @@
         const r = await origFetch("/api/hf-check");
         const d = await r.json();
         const lines = [`Target: ${d.source_type || "?"}:${d.target || "?"} (has_hf_token=${d.has_hf_token})`];
+        if (d.token_info) {
+          const ti = d.token_info;
+          lines.push(`Token format hf_*: ${ti.starts_with_hf_ ? "YES" : "NO (len=" + ti.token_len + ")"} · Account: ${ti.account || ti.whoami_error || "unknown"}${ti.role ? " (" + ti.role + ")" : ""}`);
+        }
         if (d.checks) {
           for (const [label, res] of Object.entries(d.checks)) {
             lines.push(`• ${label}: ${res.ok ? "OK (HTTP " + res.http_status + ")" : "FAIL (" + (res.error || ("HTTP " + res.http_status)) + ")"}`);
